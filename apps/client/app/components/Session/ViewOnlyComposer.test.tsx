@@ -42,4 +42,15 @@ describe('ViewOnlyComposer', () => {
 
     expect(screen.getByTestId('session-view-only-composer')).toHaveTextContent('Ask its owner for edit access');
   });
+
+  it('places a passed action beside the notice', () => {
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <ViewOnlyComposer ownerId="owner" action={<button data-testid="action-btn" />} />
+      </CssVarsProvider>
+    );
+
+    expect(screen.getByTestId('session-view-only-composer')).toContainElement(screen.getByTestId('action-btn'));
+    expect(screen.getByRole('status')).not.toContainElement(screen.getByTestId('action-btn'));
+  });
 });

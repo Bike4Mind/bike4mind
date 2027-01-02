@@ -18,12 +18,19 @@ import type { ISession } from '../types/entities/SessionTypes';
  * extracted from the owner's tool results to seed later turns. No client consumer reads it, and
  * the admin support route that discloses it reads it from the database, not through this strip.
  *
+ * `ownerPinnedFileIds` records which pinned files the notebook owner pinned, and is what lets a reader open them.
+ *
  * This list is the single source of truth: add a field here and every response boundary
  * that routes through {@link redactSessionForClient} inherits the redaction. Any future
  * need to echo a server-owned field to its owner must be a dedicated, separately-authorized
  * endpoint - never a relaxation of this strip.
  */
-export const SERVER_OWNED_SESSION_FIELDS = ['systemPromptText', 'preauthorizedLakeIds', 'conversationContext'] as const;
+export const SERVER_OWNED_SESSION_FIELDS = [
+  'systemPromptText',
+  'preauthorizedLakeIds',
+  'conversationContext',
+  'ownerPinnedFileIds',
+] as const;
 
 /**
  * Keys of `session.origin` that are server-owned. `origin.channel` is display data the sidebar

@@ -94,3 +94,12 @@ describe('redactSessionsForClient', () => {
     expect(redactSessionsForClient([])).toEqual([]);
   });
 });
+
+describe('redactSessionForClient - owner pin records', () => {
+  it('lists the field as server-owned and strips it', () => {
+    expect(SERVER_OWNED_SESSION_FIELDS).toContain('ownerPinnedFileIds');
+    expect(redactSessionForClient({ id: 's', userId: 'u', ownerPinnedFileIds: ['f'] })).not.toHaveProperty(
+      'ownerPinnedFileIds'
+    );
+  });
+});

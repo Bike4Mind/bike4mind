@@ -57,6 +57,7 @@ export const listFabFilesBySession = async (
       session,
       messages: chatHistories,
       linkedFiles,
+      includeOwnerPins: true,
       otherFiles: generatedFiles.filter(f => !linkedIds.has(f.id)),
     },
     { db, storage, logger }

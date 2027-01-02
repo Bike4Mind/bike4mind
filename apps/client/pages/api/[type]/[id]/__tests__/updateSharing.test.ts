@@ -68,6 +68,19 @@ describe('PUT /api/[type]/[id]/updateSharing', () => {
     expect(res._getStatusCode()).toBe(200);
   });
 
+  it('returns a session without its server-owned fields', async () => {
+    updateDocumentSharing.mockResolvedValue({ id: 's1', ownerPinnedFileIds: ['f1'] });
+    const { req, res } = createMocks({
+      method: 'PUT',
+      query: { type: 'sessions', id: 's1' },
+      body: { isGlobalRead: false, isGlobalWrite: false },
+    });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.putHandler!(req, res);
+
+    expect(res._getJSONData()).toEqual({ id: 's1' });
+  });
+
   it('rejects an unrecognized type before calling the service', async () => {
     const { req, res } = createMocks({
       method: 'PUT',

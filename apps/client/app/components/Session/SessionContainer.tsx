@@ -29,6 +29,7 @@ import { useFileDropZone } from './hooks/useFileDropZone';
 import { SessionExportActionsDisabledProvider, useSessionExportActionsDisabled } from './SessionExportActionsContext';
 import { SessionReadOnlyProvider, useSessionReadOnly } from './SessionReadOnlyContext';
 import { ViewOnlyComposer } from './ViewOnlyComposer';
+import { NotebookFilesButton } from './NotebookFilesButton';
 import { useSessionViewOnly } from '@client/app/hooks/useSessionViewOnly';
 import { applySessionCreated } from './hooks/applySessionCreated';
 import { useSessionCacheMigration } from './hooks/useSessionCacheMigration';
@@ -413,13 +414,29 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
   const chatPanePadding = isVerticalSplit ? { paddingRight: '8px' } : {};
   const knowledgePanePadding = isVerticalSplit ? { paddingLeft: '8px' } : {};
 
+  const notebookFiles =
+    currentSession && currentSession.id === currentSessionId ? <NotebookFilesButton session={currentSession} /> : null;
+
   const composer = !readOnly ? (
     <>
       <AboveComposerSlot sessionId={currentSessionId ?? null}>{aboveComposer}</AboveComposerSlot>
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'flex-end',
+          maxWidth: '950px',
+          mx: 'auto',
+          px: '16px',
+          pb: '4px',
+          '&:empty': { display: 'none' },
+        }}
+      >
+        {notebookFiles}
+      </Box>
       <SessionBottom ref={sessionBottomRef} openingSessionId={currentSessionId} />
     </>
   ) : showViewOnlyComposer && currentSession ? (
-    <ViewOnlyComposer ownerId={String(currentSession.userId)} />
+    <ViewOnlyComposer ownerId={String(currentSession.userId)} action={notebookFiles} />
   ) : null;
 
   return (

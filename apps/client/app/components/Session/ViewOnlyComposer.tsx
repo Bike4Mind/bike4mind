@@ -1,16 +1,16 @@
+import type { ReactNode } from 'react';
 import { Box, Typography } from '@mui/joy';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import { useTranslation } from 'react-i18next';
 import { useCollaborator } from '@client/app/hooks/useCollaborator';
 
 /** Stands in for the composer when the viewer may read the notebook but not send into it. */
-export function ViewOnlyComposer({ ownerId }: { ownerId: string }) {
+export function ViewOnlyComposer({ ownerId, action }: { ownerId: string; action?: ReactNode }) {
   const { t } = useTranslation();
   const owner = useCollaborator(ownerId);
   return (
     <Box
       data-testid="session-view-only-composer"
-      role="status"
       sx={theme => ({
         mx: 'auto',
         mb: '8px',
@@ -30,7 +30,7 @@ export function ViewOnlyComposer({ ownerId }: { ownerId: string }) {
       })}
     >
       <LockOutlinedIcon fontSize="small" />
-      <Typography level="body-sm" textColor="inherit">
+      <Typography level="body-sm" textColor="inherit" role="status" sx={{ flex: 1, minWidth: 0 }}>
         {owner.name
           ? t(
               'session.viewOnly.askOwner',
@@ -44,6 +44,7 @@ export function ViewOnlyComposer({ ownerId }: { ownerId: string }) {
               'You can view this notebook. Ask its owner for edit access to send messages.'
             )}
       </Typography>
+      {action}
     </Box>
   );
 }

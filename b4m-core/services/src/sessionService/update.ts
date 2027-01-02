@@ -17,10 +17,7 @@ import {
 import { sessionGroundsOnNoLake } from '../dataLakeService/narrowLakeAccessToSession';
 import { deriveRetrievalTagsFromFiles, type DeriveRetrievalTagsAdapters } from './deriveRetrievalTags';
 import { resolveLakeScopeForcedRetrieval } from './resolveLakeScopeForcedRetrieval';
-import {
-  filterAccessibleKnowledgeIds,
-  type FilterAccessibleKnowledgeIdsAdapters,
-} from './filterAccessibleKnowledgeIds';
+import { checkKnowledgeIdAccess, type FilterAccessibleKnowledgeIdsAdapters } from './filterAccessibleKnowledgeIds';
 import { BaseStorage } from '@bike4mind/fab-pipeline/storage';
 import { getCachedSignedUrl } from '@bike4mind/utils/cachedSignedUrl';
 import uniq from 'lodash/uniq.js';
@@ -65,10 +62,16 @@ interface UpdateSessionAdapters {
   resolveAttachmentLakeAccess?: FilterAccessibleKnowledgeIdsAdapters['resolveAttachmentLakeAccess'];
 }
 
+export interface UpdateSessionOptions {
+  /** False for a pin the owner did not choose themselves. Never from a request body. */
+  markOwnerPins?: boolean;
+}
+
 export const updateSession = async (
   user: IUserDocument,
   parameters: UpdateSessionParameters,
-  adapters: UpdateSessionAdapters
+  adapters: UpdateSessionAdapters,
+  { markOwnerPins = true }: UpdateSessionOptions = {}
 ) => {
   const { db } = adapters;
   const {
@@ -119,7 +122,7 @@ export const updateSession = async (
   const alreadyKnown = new Set((session.knowledgeIds ?? []).map(canonicalId));
   const requestedAdded = removeOnly ? [] : (usableIds?.filter(id => !alreadyKnown.has(canonicalId(id))) ?? []);
   // Only the added ids are access-checked, so a rename can never drop a stored file.
-  const addedFileIds = await filterAccessibleKnowledgeIds(user, requestedAdded, adapters);
+  const { kept: addedFileIds, verified } = await checkKnowledgeIdAccess(user, requestedAdded, adapters);
   const refused = new Set(requestedAdded.filter(id => !addedFileIds.includes(id)));
   const knowledgeIds = addOnly
     ? // The stored list is filtered too: the lake derivation casts these to ObjectIds. mergeIds skips
@@ -205,7 +208,9 @@ export const updateSession = async (
   // during lake derivation. Same arms as findUpdateAccessById (global write off).
   let updated: ISessionDocument | null;
   if (addOnly) {
-    updated = await db.sessions.addKnowledgeIdsWithUpdateAccess(user, update, addedFileIds);
+    updated = await db.sessions.addKnowledgeIdsWithUpdateAccess(user, update, addedFileIds, {
+      ownerPinnedFileIds: markOwnerPins && session.userId === user.id ? verified : [],
+    });
   } else if (removeOnly) {
     // From the raw request, so an unusable stored id can be detached too, plus the stored spelling of
     // each: a row can hold an id in the other hex case, which $pull would not match.

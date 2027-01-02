@@ -929,6 +929,8 @@ export interface ISession {
   firstCreated: Date;
   language?: string;
   knowledgeIds?: Array<IFabFileDocument['id']>;
+  /** Server-only: the pinned files the owner pinned, lowercased. See notebookOpenedFileIds. */
+  ownerPinnedFileIds?: string[];
   artifactIds?: string[];
   toolIds?: Array<IToolDocument['id']>;
   agentIds?: string[];
@@ -1318,7 +1320,8 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
     user: Pick<IUserDocument, 'id' | 'groups'>,
     data: Partial<Omit<ISessionDocument, 'knowledgeIds'>> & { id: string },
     knowledgeIds: string[],
-    opts?: { includeGlobalWrite?: boolean }
+    /** `ownerPinnedFileIds`: the added ids the owner pinned themselves. Never from a request body. */
+    opts?: { includeGlobalWrite?: boolean; ownerPinnedFileIds?: string[] }
   ) => Promise<ISessionDocument | null>;
   /** The detaching counterpart of addKnowledgeIdsWithUpdateAccess ($pull): every other id is left alone. */
   removeKnowledgeIdsWithUpdateAccess: (
@@ -1382,6 +1385,9 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
    * @returns The sessions
    */
   findAllWithKnowledgeId: (knowledgeId: string) => Promise<ISessionDocument[]>;
+
+  /** Attaches `replacementId`; it inherits the owner's mark if `retiredId` had one. */
+  addReplacementKnowledgeId: (sessionId: string, retiredId: string, replacementId: string) => Promise<void>;
 
   /**
    * Atomically remove the given file ids from every session's `knowledgeIds` (a `$pull`, so

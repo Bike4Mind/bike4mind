@@ -12,6 +12,8 @@ import {
 } from '@bike4mind/database/models/auth/SessionModel';
 import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
 import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { questRepository } from '@bike4mind/database/models/content/QuestModel';
+import { resolveAttachmentSender } from '@bike4mind/services/fabFileService/attachmentSender';
 import { User, IUserObject, userRepository } from '@bike4mind/database/models/auth/UserModel';
 import type mongoose from 'mongoose';
 import { NotFoundError } from '../utils/errors';
@@ -198,6 +200,19 @@ export async function pinFilesToSessionKnowledge(
   try {
     const notebookIds = await notebookScopedFileIds(addedIds, logger, session.id);
     if (notebookIds.length === 0) return session;
+    // A re-send repeats stored ids, so a pin is the owner's own only if no one else's message named it. Runs
+    // before this turn's message is written; both spellings, as the stored message keeps the caller's.
+    const markOwnerPins =
+      session.userId === user.id &&
+      (await resolveAttachmentSender(
+        questRepository,
+        {
+          sessionId: session.id,
+          fileIds: [...new Set([...notebookIds, ...addedIds.filter(id => notebookIds.includes(id.toLowerCase()))])],
+          userId: user.id,
+        },
+        logger
+      )) === user.id;
     return await sessionService.updateSession(
       user,
       // Add-only: `known` was read before the metadata lookup, so writing the full list back
@@ -213,7 +228,8 @@ export async function pinFilesToSessionKnowledge(
         logger,
         ...lakeAdaptersFor(user, logger),
         storage: getFilesStorage(),
-      }
+      },
+      { markOwnerPins }
     );
   } catch (error) {
     logger.warn('Failed to write the session knowledge pin', { sessionId: session.id, error });

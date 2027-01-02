@@ -126,6 +126,7 @@ export const snipSession = async (userId: string, parameters: SnipSessionParamet
     adapters,
     {
       knowledgeIdsFromSourceSession: true,
+      sourceOwnerPinnedFileIds: session.ownerPinnedFileIds,
       userSetFields: userSetSessionFields(session, adapters.workspaceSessionSettings, session.userSetFields),
     }
   );

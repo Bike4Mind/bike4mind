@@ -5,6 +5,7 @@ import { sharingService } from '@bike4mind/services';
 import { sessionRepository, fabFileRepository, organizationRepository } from '@bike4mind/database';
 import { browserFileStorage } from '@bike4mind/server-utils/files/browserFileSigner';
 import { z } from 'zod';
+import { redactSessionForClient, type ISession } from '@bike4mind/common';
 
 interface SharingParams {
   id?: string;
@@ -39,7 +40,9 @@ const handler = baseApi().put(
       }
     );
 
-    return res.json(updatedDocument);
+    return res.json(
+      type === 'sessions' ? redactSessionForClient(updatedDocument as unknown as ISession) : updatedDocument
+    );
   })
 );
 

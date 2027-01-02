@@ -32,6 +32,7 @@ import { HEADLESS_CONNECTION_ID } from '@bike4mind/server-utils/utils/headlessCo
 import { startAgentExecution } from '../utils/startAgentExecution';
 import { agentExecutionRepository } from '@bike4mind/database';
 import { persistRunAsQuest } from '@bike4mind/server-utils/utils/persistRunAsQuest';
+import { getOrCreateSession } from '@bike4mind/server-utils/managers/sessionCrud';
 
 vi.mock('@server/auth/auth', async orig => ({
   ...(await orig<Record<string, unknown>>()),
@@ -45,6 +46,13 @@ vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({ getFilesStorage:
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({
   logEvent: vi.fn().mockResolvedValue(undefined),
   logEventSafe: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('@bike4mind/server-utils/managers/sessionSideEffects', () => ({
+  notifySessionCreated: vi.fn(),
+  logSessionCreatedEvent: vi.fn().mockResolvedValue(undefined),
+  logProjectSessionAddedEvent: vi.fn().mockResolvedValue(undefined),
+  recordNotebookAddedToProjectActivity: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('@aws-sdk/client-lambda', async orig => ({
@@ -361,7 +369,7 @@ async function chatSend(userId: string, sessionId: string, messageFileIds: strin
   return quest!.id as string;
 }
 
-async function agentStart(userId: string, sessionId: string, messageFileIds: string[]) {
+async function agentStart(userId: string, sessionId: string, messageFileIds: string[], pinMessageFiles = false) {
   await startAgentExecution(
     {
       userId,
@@ -372,6 +380,7 @@ async function agentStart(userId: string, sessionId: string, messageFileIds: str
       connectionId: HEADLESS_CONNECTION_ID,
       apiKeyInfo: undefined,
       messageFileIds,
+      pinMessageFiles,
     },
     console as never
   );
@@ -524,5 +533,247 @@ describe('copies of a notebook', () => {
 
     await expectOmitted(s.invitee, copy.id, quest.id);
     await expectOmitted(s.third, copy.id, quest.id);
+  });
+});
+
+type UpdateAdapters = Parameters<typeof sessionService.updateSession>[2];
+
+const updatePins = async (userId: string, id: string, knowledgeIds: string[], knowledgeIdsMode?: 'add' | 'remove') =>
+  sessionService.updateSession(
+    (await User.findById(userId))!,
+    { id, knowledgeIds, knowledgeIdsMode, propagateToProjects: false },
+    {
+      db: { sessions: sessionRepository, projects: {}, fabFiles: fabFileRepository, caches: {} },
+      logger: console,
+    } as unknown as UpdateAdapters
+  );
+
+/** The default send: this message's attachments are pinned to the notebook. */
+const sendAttached = async (userId: string, messageFileIds: string[], sessionId?: string) =>
+  (
+    await getOrCreateSession({
+      sessionId,
+      user: (await User.findById(userId))!,
+      messageFileIds,
+      logger: console as never,
+    })
+  ).sessionId;
+
+const marksOf = async (sessionId: string) => [...((await Session.findById(sessionId))!.ownerPinnedFileIds ?? [])];
+
+const createPdf = (userId: string) => createFile(userId, { fileName: 'secret-plan.pdf', mimeType: 'application/pdf' });
+
+async function sessionList(userId: string, sessionId: string) {
+  const responses = [
+    await call(v1SessionFiles, userId, `/api/v1/sessions/${sessionId}/files`, sessionId),
+    await call(legacySessionFiles, userId, `/api/sessions/${sessionId}/files`, sessionId),
+  ];
+  expect(responses[0].status).toBe(responses[1].status);
+  expect(responses[0].omitted).toBe(responses[1].omitted);
+  const [{ status, omitted, raw, body }] = responses;
+  const files = (status === 200 ? (Array.isArray(body) ? body : body.files) : []) as Record<string, unknown>[];
+  return { status, omitted, raw, ids: files.map(f => f.id), files };
+}
+
+const expectCountedOnly = async (userId: string, sessionId: string, count = 1) => {
+  const list = await sessionList(userId, sessionId);
+  expect(list).toMatchObject({ status: 200, ids: [], omitted: String(count) });
+  expect(list.raw).not.toContain('secret-plan');
+};
+
+/** An owner's empty notebook shared with an editor, a read-only invitee and a Space. */
+async function notebook() {
+  const s = await scene();
+  await Quest.collection.deleteMany({});
+  await Session.updateOne(
+    { _id: s.sessionId },
+    {
+      $set: {
+        users: [
+          { userId: s.invitee, permissions: ['read', 'update'] },
+          { userId: s.third, permissions: ['read'] },
+        ],
+      },
+    }
+  );
+  const pdf = await createPdf(s.owner);
+  // The editor can read the file itself, so their own pin of it is accepted.
+  await FabFile.updateOne({ _id: pdf }, { $set: { users: [{ userId: s.invitee, permissions: ['read'] }] } });
+  return { ...s, editor: s.invitee, reader: s.third, pdf };
+}
+
+describe('pinned files a notebook opens to its readers', () => {
+  it.each(['reader', 'member', 'editor'] as const)("opens the owner's attached PDF to a %s", async who => {
+    const s = await notebook();
+    await sendAttached(s.owner, [s.pdf], s.sessionId);
+
+    const list = await sessionList(s[who], s.sessionId);
+
+    expect(list).toMatchObject({ status: 200, ids: [s.pdf], omitted: '0' });
+    // An editor who can already read the file is listed it in full.
+    if (who !== 'editor') expect(list.files[0]).not.toHaveProperty('userId');
+  });
+
+  it("opens the owner's PDF attached on a new notebook's first message", async () => {
+    const s = await notebook();
+    const sessionId = await sendAttached(s.owner, [s.pdf]);
+    await Session.updateOne({ _id: sessionId }, { $set: { users: [{ userId: s.reader, permissions: ['read'] }] } });
+
+    expect(await sessionList(s.reader, sessionId)).toMatchObject({ ids: [s.pdf], omitted: '0' });
+  });
+
+  it('opens a file the owner added to an existing notebook', async () => {
+    const s = await notebook();
+    await updatePins(s.owner, s.sessionId, [s.pdf], 'add');
+
+    expect(await sessionList(s.member, s.sessionId)).toMatchObject({ ids: [s.pdf], omitted: '0' });
+  });
+
+  it('404s an outsider, a removed member and a removed share', async () => {
+    const s = await notebook();
+    await updatePins(s.owner, s.sessionId, [s.pdf], 'add');
+    expect((await sessionList(s.outsider, s.sessionId)).status).toBe(404);
+
+    await Space.updateOne({ _id: s.spaceId }, { $set: { members: [] } });
+    expect((await sessionList(s.member, s.sessionId)).status).toBe(404);
+
+    await Session.updateOne({ _id: s.sessionId }, { $set: { users: [] } });
+    expect((await sessionList(s.reader, s.sessionId)).status).toBe(404);
+  });
+
+  it("does not open the owner's file that an editor pinned", async () => {
+    const s = await notebook();
+    await updatePins(s.editor, s.sessionId, [s.pdf], 'add');
+
+    expect(await marksOf(s.sessionId)).toEqual([]);
+    await expectCountedOnly(s.member, s.sessionId);
+  });
+
+  it("does not open an editor's own file", async () => {
+    const s = await notebook();
+    await updatePins(s.editor, s.sessionId, [await createPdf(s.editor)], 'add');
+
+    expect(await marksOf(s.sessionId)).toEqual([]);
+    await expectCountedOnly(s.member, s.sessionId);
+  });
+
+  it('does not open a file the owner marked but does not own', async () => {
+    const s = await notebook();
+    const theirs = await createPdf(s.editor);
+    await Session.updateOne({ _id: s.sessionId }, { $set: { knowledgeIds: [theirs], ownerPinnedFileIds: [theirs] } });
+
+    await expectCountedOnly(s.member, s.sessionId);
+  });
+
+  it('does not open a file that is marked but no longer pinned', async () => {
+    const s = await notebook();
+    await Session.updateOne({ _id: s.sessionId }, { $set: { knowledgeIds: [], ownerPinnedFileIds: [s.pdf] } });
+
+    expect(await sessionList(s.member, s.sessionId)).toMatchObject({ ids: [], omitted: '0' });
+
+    // Still listed through a message, so only the pin condition keeps it closed.
+    await createMessage(s.sessionId, [s.pdf], s.editor);
+    await expectCountedOnly(s.member, s.sessionId);
+  });
+
+  it('counts a file pinned without a record of who pinned it', async () => {
+    const s = await notebook();
+    await Session.updateOne({ _id: s.sessionId }, { $set: { knowledgeIds: [s.pdf] } });
+
+    await expectCountedOnly(s.member, s.sessionId);
+  });
+
+  it('opens and removes a pin stored in the other hex case', async () => {
+    const s = await notebook();
+    await updatePins(s.owner, s.sessionId, [s.pdf], 'add');
+    await Session.collection.updateMany({}, { $set: { knowledgeIds: [s.pdf.toUpperCase()] } });
+    expect(await sessionList(s.member, s.sessionId)).toMatchObject({ ids: [s.pdf], omitted: '0' });
+
+    await updatePins(s.owner, s.sessionId, [s.pdf], 'remove');
+    expect(await marksOf(s.sessionId)).toEqual([]);
+  });
+
+  it('stays closed after the owner removes it and an editor adds it back', async () => {
+    const s = await notebook();
+    await updatePins(s.owner, s.sessionId, [s.pdf], 'add');
+    await updatePins(s.owner, s.sessionId, [s.pdf], 'remove');
+    await updatePins(s.editor, s.sessionId, [s.pdf], 'add');
+
+    await expectCountedOnly(s.member, s.sessionId);
+  });
+
+  it("drops the record when an editor's full-list save removes the file", async () => {
+    const s = await notebook();
+    await updatePins(s.owner, s.sessionId, [s.pdf], 'add');
+    await updatePins(s.editor, s.sessionId, []);
+    await updatePins(s.editor, s.sessionId, [s.pdf], 'add');
+
+    await expectCountedOnly(s.member, s.sessionId);
+  });
+
+  it("adds no record for an owner's full-list save", async () => {
+    const s = await notebook();
+    await updatePins(s.editor, s.sessionId, [s.pdf], 'add');
+    await updatePins(s.owner, s.sessionId, [s.pdf, await createPdf(s.owner)]);
+
+    expect(await marksOf(s.sessionId)).toEqual([]);
+    await expectCountedOnly(s.member, s.sessionId, 2);
+  });
+
+  it.each([
+    [
+      'send (try again, edit, re-prompt)',
+      async (u: string, id: string, ids: string[]) => void (await sendAttached(u, ids, id)),
+    ],
+    ['agent run', async (u: string, id: string, ids: string[]) => void (await agentStart(u, id, ids, true))],
+  ])("does not open a file an editor's message named after the owner's %s", async (_kind, resend) => {
+    const s = await notebook();
+    await createMessage(s.sessionId, [s.pdf], s.editor);
+
+    await resend(s.owner, s.sessionId, [s.pdf]);
+
+    expect([...(await Session.findById(s.sessionId))!.knowledgeIds!]).toEqual([s.pdf]);
+    expect(await marksOf(s.sessionId)).toEqual([]);
+    await expectCountedOnly(s.member, s.sessionId);
+  });
+
+  it('records the agent run pin of a newly attached file', async () => {
+    const s = await notebook();
+    await agentStart(s.owner, s.sessionId, [s.pdf], true);
+
+    expect(await marksOf(s.sessionId)).toEqual([s.pdf]);
+  });
+
+  it('opens nothing on a copy by an editor, and keeps the file open on a copy by the owner', async () => {
+    const s = await notebook();
+    await sendAttached(s.owner, [s.pdf], s.sessionId);
+    const messageId = await createMessage(s.sessionId, []);
+    const adapters = {
+      db: {
+        users: userRepository,
+        sessions: sessionRepository,
+        fabFiles: fabFileRepository,
+        organizations: organizationRepository,
+        chatHistories: questRepository,
+      },
+      workspaceSurfaces: {},
+      workspaceSessionSettings: {},
+    } as never;
+    const shareWithMember = (id: string) =>
+      Session.updateOne({ _id: id }, { $set: { users: [{ userId: s.member, permissions: ['read'] }] } });
+
+    const theirs = await sessionService.cloneSession(s.editor, { id: s.sessionId }, adapters);
+    expect(await marksOf(theirs.id)).toEqual([]);
+    await shareWithMember(theirs.id);
+    await expectCountedOnly(s.member, theirs.id);
+
+    for (const copy of [
+      await sessionService.cloneSession(s.owner, { id: s.sessionId }, adapters),
+      await sessionService.forkSession(s.owner, { sessionId: s.sessionId, messageId }, adapters),
+      await sessionService.snipSession(s.owner, { sessionId: s.sessionId, messageId }, adapters),
+    ]) {
+      await shareWithMember(copy.id);
+      expect(await sessionList(s.member, copy.id)).toMatchObject({ ids: [s.pdf], omitted: '0' });
+    }
   });
 });

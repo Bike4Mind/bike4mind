@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { IShareableDocument, ISessionDocument } from '@bike4mind/common';
+import { IShareableDocument, ISessionDocument, redactSessionForClient } from '@bike4mind/common';
 import {
   fabFileRepository,
   projectRepository,
@@ -72,7 +72,7 @@ const handler = baseApi().use(
           : projectTargets;
     await cleanUpRevokedFileReferences(cleanUpTargets, req.logger);
 
-    return res.json(document);
+    return res.json(type === 'sessions' ? redactSessionForClient(document as ISessionDocument) : document);
   }
 );
 

@@ -84,6 +84,33 @@ export function useGetFabFilesBySessionId(sessionId: string, options: { enabled?
   });
 }
 
+/**
+ * The notebook list together with how many of its files the viewer may not open. Keyed on the pinned ids, so a
+ * live change to them refetches.
+ */
+export function useGetSessionAttachments(sessionId: string, pinnedIds: string[], options: { enabled?: boolean } = {}) {
+  const queryClient = useQueryClient();
+
+  return useQuery({
+    queryKey: fabFileKeys.sessionListing(sessionId, pinnedIds),
+    queryFn: async () => {
+      const result = await api.get<IFabFileDocument[]>(`/api/sessions/${sessionId}/files`);
+
+      const files = markListingOnly(result.data);
+      seedFabFileDocCache(queryClient, files);
+
+      return { files, omittedCount: Number(result.headers[OMITTED_FILE_COUNT_HEADER.toLowerCase()]) || 0 };
+    },
+    staleTime: 1000 * 60 * 30,
+    // Keeps the list on screen while a pin change refetches it.
+    placeholderData: (previous, previousQuery) =>
+      (previousQuery?.queryKey[2] as { sessionId?: string } | undefined)?.sessionId === sessionId
+        ? previous
+        : undefined,
+    enabled: (options.enabled ?? true) && !isOptimisticId(sessionId),
+  });
+}
+
 export function useGetFabFilesByQuestId(questId: string, options: { enabled?: boolean } = {}) {
   const queryClient = useQueryClient();
 
