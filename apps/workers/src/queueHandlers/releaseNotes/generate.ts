@@ -30,6 +30,8 @@ import { MAX_HEADLINE_CHARS, MAX_ITEM_CHARS, MAX_SUMMARY_CHARS, trimToBoundary }
 export type CompleteFn = ((prompt: string, callKey?: string) => Promise<string>) & {
   authorizeOptionalFallback?: (prompt: string, phase: string, fallback: unknown) => Promise<void>;
   acceptOptionalFallback?: (error: unknown, phase: string, fallback: unknown) => Promise<boolean>;
+  /** Stops a redelivery from replaying this phase's replies; throws when no further round is allowed. */
+  rejectReplies?: (phase: string, detail: string) => Promise<void>;
 };
 
 export interface TokenUsage {
@@ -144,7 +146,10 @@ async function completeValidated<T>(
     logger?.warn(`[releaseNotes] ${label} repair invalid (${lastErrors.join('; ')}); keeping the best draft so far`);
     return fallback;
   }
-  throw new Error(`[releaseNotes] ${label} output invalid after one repair: ${lastErrors.join('; ')}`);
+  const failure = `${label} output invalid after one repair: ${lastErrors.join('; ')}`;
+  // With an optional fallback the caller carries on without these replies, so they stay settled.
+  if (optionalFallback === undefined) await complete.rejectReplies?.(phase, failure);
+  throw new Error(`[releaseNotes] ${failure}`);
 }
 
 const MAX_CUSTOMER_NOTE_CHARS = 600;
@@ -488,5 +493,6 @@ export async function createReleaseNotesCompleter(
   complete.authorizeOptionalFallback = (prompt, phase, fallback) =>
     run.authorizeOptionalFallback(model, prompt, phase, fallback);
   complete.acceptOptionalFallback = (error, phase, fallback) => run.acceptOptionalFallback(error, phase, fallback);
+  complete.rejectReplies = (phase, detail) => run.rejectReplies(phase, detail);
   return { complete, modelId: model.id };
 }
