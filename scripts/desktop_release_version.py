@@ -329,6 +329,33 @@ def select_version(releases, baseline, preview='', title='', run='', require_des
     return version, publish, previous, reclaim
 
 
+def published_release(repository, tag):
+    """The published release holding this tag, or None. Drafts have no tag, so they are never returned."""
+    result = subprocess.run(['gh', 'api', '--include', f'repos/{repository}/releases/tags/{tag}'],
+                            stdout=subprocess.PIPE, text=True)
+    if result.returncode == 0:
+        return json.loads(re.split(r'\r?\n\r?\n', result.stdout, maxsplit=1)[1])
+    if re.search(r'^HTTP/\S+ 404(?:\s|$)', result.stdout, re.M):
+        return None
+    raise RuntimeError(f'Could not check whether {tag} is published')
+
+
+def add_unlisted_published(releases, source_tags, lookup):
+    """Add published releases the release list left out, so their versions are not taken for orphans.
+
+    GitHub's list can omit a release long after publication; `lookup` asks for the tag itself.
+    """
+    listed = {release['tag_name'] for release in releases if not release.get('draft')}
+    found = []
+    for tag in source_tags:
+        if tag in listed or not re.fullmatch(r'desktop-v(' + VERSION.pattern + r')', tag):
+            continue
+        release = lookup(tag)
+        if release:
+            found.append({**release, 'target_commitish': git('rev-parse', f'{tag}^{{commit}}')})
+    return [*releases, *found]
+
+
 def with_reservations(releases, source_tags):
     known = {release['tag_name'] for release in releases}
     for tag in source_tags:
@@ -382,6 +409,7 @@ def main():
             # Missing source reservations are an error, never a fresh baseline.
             release['target_commitish'] = git('rev-parse', f'{release["tag_name"]}^{{commit}}')
             releases.append(release)
+    releases = add_unlisted_published(releases, source_tags, lambda tag: published_release(destination, tag))
     releases = with_reservations(releases, source_tags)
     baseline = json.loads(Path('apps/desktop/package.json').read_text())['version']
     # A manual workflow_dispatch run publishes shared-only changes too; automatic pushes wait.

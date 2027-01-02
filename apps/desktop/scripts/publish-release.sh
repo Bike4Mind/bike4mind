@@ -8,6 +8,14 @@ fi
 tag="${RELEASE_TAG_PREFIX:-desktop-v}$DESKTOP_VERSION"
 assets=${1:?Installer directory required}
 notes=${2:?Release notes required}
+# The list below can omit a published release, and uploading by tag would then replace its assets.
+if lookup=$(gh api --include "repos/$GH_REPO/releases/tags/$tag"); then
+  echo "Release $tag is already published; leaving assets unchanged."
+  exit 0
+elif ! grep -qE '^HTTP/[^ ]+ 404([[:space:]]|$)' <<<"$lookup"; then
+  echo "Could not check whether $tag is published." >&2
+  exit 1
+fi
 state=$(gh api "repos/$GH_REPO/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"$tag\") | .draft")
 if [ "$state" = false ]; then
   echo "Release $tag is already published; leaving assets unchanged."
