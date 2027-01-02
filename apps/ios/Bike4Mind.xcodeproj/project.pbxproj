@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		B4A000000000000000000101 /* B4MKit in Frameworks */ = {isa = PBXBuildFile; productRef = B4A000000000000000000501 /* B4MKit */; };
+		B4A000000000000000000102 /* ElevenLabs in Frameworks */ = {isa = PBXBuildFile; productRef = B4A000000000000000000503 /* ElevenLabs */; };
 		B4A700000000000000000101 /* B4MKit in Frameworks */ = {isa = PBXBuildFile; productRef = B4A700000000000000000501 /* B4MKit */; };
 		B4A700000000000000000102 /* Widgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B4A700000000000000000201 /* Widgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B4A600000000000000000101 /* B4MKit in Frameworks */ = {isa = PBXBuildFile; productRef = B4A600000000000000000501 /* B4MKit */; };
@@ -101,6 +102,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B4A000000000000000000101 /* B4MKit in Frameworks */,
+				B4A000000000000000000102 /* ElevenLabs in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -172,6 +174,7 @@
 			name = Bike4Mind;
 			packageProductDependencies = (
 				B4A000000000000000000501 /* B4MKit */,
+				B4A000000000000000000503 /* ElevenLabs */,
 			);
 			productName = Bike4Mind;
 			productReference = B4A000000000000000000201 /* Bike4Mind.app */;
@@ -257,6 +260,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				B4A000000000000000000502 /* XCLocalSwiftPackageReference "Packages/B4MKit" */,
+				B4A000000000000000000504 /* XCRemoteSwiftPackageReference "elevenlabs-swift-sdk" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = B4A000000000000000000602 /* Products */;
@@ -402,6 +406,7 @@
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Bike4Mind uses Face ID to unlock the app when App Lock is on.";
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Bike4Mind reads when your calendar events start and end so it can hold non-urgent notifications while you are busy and brief you afterwards. Event titles and details stay on your device.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Bike4Mind uses the camera to scan documents and capture photos you choose to save or ask about.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Bike4Mind looks for the fastest network path for your voice call.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Bike4Mind records your voice to turn it into text for a message or a note, and listens so you can talk with it hands-free.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Bike4Mind recognizes your speech so you can have a spoken conversation. Recognition happens on your device when your language supports it.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Bike4Mind reads photos you choose to save to a lake or send in a session.";
@@ -618,10 +623,26 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		B4A000000000000000000504 /* XCRemoteSwiftPackageReference "elevenlabs-swift-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/elevenlabs/elevenlabs-swift-sdk";
+			requirement = {
+				kind = exactVersion;
+				version = 4.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		B4A000000000000000000501 /* B4MKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = B4MKit;
+		};
+		B4A000000000000000000503 /* ElevenLabs */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B4A000000000000000000504 /* XCRemoteSwiftPackageReference "elevenlabs-swift-sdk" */;
+			productName = ElevenLabs;
 		};
 		B4A700000000000000000501 /* B4MKit */ = {
 			isa = XCSwiftPackageProductDependency;

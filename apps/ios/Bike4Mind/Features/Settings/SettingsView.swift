@@ -48,6 +48,8 @@ struct SettingsView: View {
       #if DEBUG
         Section("Developer") {
           NavigationLink("Server: \(auth.environment.displayName)") { DebugServerView() }
+          NavigationLink("Realtime voice test") { RealtimeVoiceTestView() }
+            .accessibilityIdentifier("settings-realtime-voice-test-link")
         }
         .listRowBackground(Tokens.Palette.groupedBackground)
       #endif
