@@ -1,5 +1,13 @@
 # @bike4mind/status-site
 
+## 0.0.31
+
+### Patch Changes
+
+- Updated dependencies [[`e1f4aa1`](https://github.com/Bike4Mind/bike4mind/commit/e1f4aa12cfcce1d799ffc50bbfafe18bda6844ec)]:
+  - @bike4mind/common@35.24.0
+  - @bike4mind/status-ui@0.0.31
+
 ## 0.0.30
 
 ### Patch Changes

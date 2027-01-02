@@ -1,5 +1,25 @@
 # @bike4mind/services
 
+## 33.22.0
+
+### Minor Changes
+
+- [#11353](https://github.com/Bike4Mind/bike4mind/pull/11353) [`e1f4aa1`](https://github.com/Bike4Mind/bike4mind/commit/e1f4aa12cfcce1d799ffc50bbfafe18bda6844ec) Thanks [@ken-b4m](https://github.com/ken-b4m)! - let readers of a shared notebook open its attachments
+
+### Patch Changes
+
+- [#11351](https://github.com/Bike4Mind/bike4mind/pull/11351) [`64bd112`](https://github.com/Bike4Mind/bike4mind/commit/64bd1123e4c548729289a3c0731e30c6f48ae5ba) Thanks [@ken-b4m](https://github.com/ken-b4m)! - make shared notebooks and agents behave for viewers
+
+- Updated dependencies [[`e1f4aa1`](https://github.com/Bike4Mind/bike4mind/commit/e1f4aa12cfcce1d799ffc50bbfafe18bda6844ec)]:
+  - @bike4mind/common@35.24.0
+  - @bike4mind/agents@1.12.5
+  - @bike4mind/auth@1.6.3
+  - @bike4mind/db-core@1.1.29
+  - @bike4mind/fab-pipeline@4.0.31
+  - @bike4mind/llm-adapters@2.18.1
+  - @bike4mind/mcp@2.3.31
+  - @bike4mind/utils@13.7.1
+
 ## 33.21.0
 
 ### Minor Changes
