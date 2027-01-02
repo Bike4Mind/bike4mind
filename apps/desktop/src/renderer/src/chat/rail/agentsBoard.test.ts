@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatSessionStatus } from '@shared/chat';
+import type { ChatProject, ChatSessionStatus, ChatSessionSummary } from '@shared/chat';
 import { needsYouBadgeCount } from '@shared/needsYou';
 import type { WorkerTask } from '@shared/orchestration';
 import { sessionFixture } from '../orchestrator/sessionFixture';
@@ -77,21 +77,24 @@ const entry = (id: string) =>
     .find(candidate => candidate.id === id);
 
 describe('agentsBoard', () => {
-  it('groups what waits on the user first, then failed turns, then unread replies, newest first in each', () => {
+  it('groups what waits on the user first, then failed turns, unread replies and running sessions', () => {
     expect(board().map(group => [group.label, group.entries.map(candidate => candidate.id)])).toEqual([
       ['Waiting on you', ['asks', 'approve', 'side']],
       ['Failed', ['broke']],
       ['Finished', ['read', 'older']],
+      ['Running', ['busy']],
     ]);
   });
 
-  it('lists exactly the sessions the dock badge counts', () => {
-    const rows = board().flatMap(group => group.entries).length;
+  it('lists exactly the sessions the dock badge counts, besides the running ones', () => {
+    const rows = board()
+      .filter(group => group.key !== 'running')
+      .flatMap(group => group.entries).length;
     expect(rows).toBe(needsYouBadgeCount(STATUSES, SESSIONS, UNREAD));
   });
 
-  it('leaves out running, settled and archived sessions, and anything under an archived one', () => {
-    for (const id of ['busy', 'calm', 'shelved', 'shelved-a', 'root']) expect(entry(id)).toBeUndefined();
+  it('leaves out settled and archived sessions, and anything under an archived one', () => {
+    for (const id of ['calm', 'shelved', 'shelved-a', 'root']) expect(entry(id)).toBeUndefined();
   });
 
   it('quotes the decision an agent asked, and says what a plain session waits on otherwise', () => {
@@ -122,7 +125,41 @@ describe('agentsBoard', () => {
     expect(entry('older')?.mode).toBe('studio');
   });
 
-  it('is empty when nothing needs the user', () => {
-    expect(agentsBoard(SESSIONS, new Map([['busy', 'processing']]), new Set())).toEqual([]);
+  it('is empty when nothing needs the user or runs', () => {
+    expect(agentsBoard(SESSIONS, new Map(), new Set())).toEqual([]);
+  });
+
+  it('counts a session waiting on its background commands as running, and names the command', () => {
+    const jobs = new Map([['calm', { running: 1, label: 'pnpm build' }]]);
+    const [running, ...others] = agentsBoard(SESSIONS, new Map(), new Set(), jobs);
+    expect(others).toEqual([]);
+    expect(running?.key).toBe('running');
+    expect(running?.entries.map(({ id, detail }) => [id, detail])).toEqual([['calm', 'In the background: pnpm build']]);
+  });
+
+  it('groups each section by project as the sidebar does, with the sessions under none last', () => {
+    const project = (directory: string, name: string) => ({ project: { directory, name } as ChatProject });
+    const web = { kind: 'b4m-web', sourceId: 'n1' } as ChatSessionSummary['importOrigin'];
+    const sessions = [
+      sessionFixture('loose', undefined, { updatedAt: at(9) }),
+      sessionFixture('app', undefined, { updatedAt: at(8), ...project('/work/app', 'app') }),
+      sessionFixture('web', undefined, { updatedAt: at(7), mode: 'chat', importOrigin: web }),
+      sessionFixture('worktree', undefined, {
+        updatedAt: at(6),
+        ...project('/work/app/.claude/worktrees/fix', 'fix'),
+      }),
+      sessionFixture('agent', 'app', { updatedAt: at(5), ...project('/elsewhere/agent', 'agent') }),
+      sessionFixture('remote', undefined, { updatedAt: at(4), hostId: 'box', ...project('/work/app', 'app') }),
+    ];
+    const statuses = new Map<string, ChatSessionStatus>(sessions.map(({ id }) => [id, 'processing']));
+    const [running] = agentsBoard(sessions, statuses, new Set(), new Map(), [
+      { id: 'p1', name: 'Launch', sessionIds: ['n1'] },
+    ]);
+    expect(running?.projects.map(group => [group.project?.name, group.entries.map(({ id }) => id)])).toEqual([
+      ['app', ['app', 'worktree', 'agent']],
+      ['Launch', ['web']],
+      ['app', ['remote']],
+      [undefined, ['loose']],
+    ]);
   });
 });

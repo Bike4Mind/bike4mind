@@ -16,7 +16,7 @@ import { decisionKey } from '../orchestrator/scene/dialogue';
 import { stateJoyColor } from '../orchestrator/statePalette';
 import { timeAgo } from '../prBarModel';
 import { RequestFocusContext } from '../requestFocus';
-import type { BoardEntry, BoardGroup, BoardGroupKey } from './agentsBoard';
+import type { BoardEntry, BoardGroup, BoardGroupKey, BoardProject } from './agentsBoard';
 import { useBoardDecisions, type BoardDecisions } from './useBoardDecisions';
 
 const MODE_ICON: Record<ChatSessionMode, () => ReactNode> = {
@@ -32,6 +32,7 @@ const GROUP_STATE: Record<BoardGroupKey, AgentState> = {
   waiting: 'needs-you',
   failed: 'failed',
   finished: 'done',
+  running: 'working',
 };
 
 interface AgentsPlaceProps {
@@ -39,13 +40,13 @@ interface AgentsPlaceProps {
   /** Opens the session in its own place: Chat, Code or Studio. */
   onOpen(sessionId: string): void;
   onMarkRead(sessionId: string): void;
-  /** Every orchestration at a glance; the board lists only what waits on the user. */
+  /** Every orchestration at a glance, settled agents included. */
   onOpenMissionControl?: () => void;
 }
 
 /**
- * The Agents place: one board of every session waiting on the user, whatever place it lives in, with
- * what each one asks answerable on its row.
+ * The Agents place: one board of every session waiting on the user or running, whatever place it lives
+ * in, with what each one asks answerable on its row.
  */
 export function AgentsPlace({ groups, onOpen, onMarkRead, onOpenMissionControl }: AgentsPlaceProps) {
   const now = Date.now();
@@ -102,9 +103,10 @@ function EmptyBoard() {
       <Box sx={{ color: 'text.tertiary', '& svg': { width: 28, height: 28 } }}>
         <RailAgentsIcon />
       </Box>
-      <Typography level="title-sm">Nothing needs you</Typography>
+      <Typography level="title-sm">No active sessions</Typography>
       <Typography level="body-sm" textColor="text.tertiary" sx={{ maxWidth: 360 }}>
-        Sessions waiting on an approval or an answer, failed turns and unread replies land here, from every place.
+        Sessions waiting on an approval or an answer, failed turns, unread replies and running sessions show here, from
+        every place.
       </Typography>
     </Stack>
   );
@@ -124,6 +126,7 @@ function BoardSection({
   onMarkRead(sessionId: string): void;
 }) {
   const headingId = `agents-place-group-${group.key}`;
+  const hasProjects = group.projects.some(({ project }) => project);
   return (
     <Box component="section" aria-labelledby={headingId} data-testid={`agents-place-group-${group.key}`}>
       <Stack direction="row" alignItems="center" spacing={1} useFlexGap flexWrap="wrap" sx={{ mb: 0.75 }}>
@@ -147,24 +150,39 @@ function BoardSection({
       </Stack>
       <List
         variant="outlined"
-        sx={{ borderRadius: 'md', '--List-padding': '0px', '--ListItem-paddingY': '0px', overflow: 'hidden' }}
+        sx={{
+          borderRadius: 'md',
+          '--List-padding': '0px',
+          '--ListItem-paddingY': '0px',
+          overflow: 'hidden',
+          // Rows and project headers run edge to edge; only the list's own corners are rounded.
+          '& > li, & > li > [role="button"]': { borderRadius: 0 },
+          '& > li + li': { borderTop: '1px solid', borderColor: 'divider' },
+        }}
       >
-        {group.entries.map((entry, index) => (
-          <ListItem
-            key={entry.id}
-            sx={{
-              flexDirection: 'column',
-              alignItems: 'stretch',
-              gap: 0,
-              ...(index > 0 && { borderTop: '1px solid', borderColor: 'divider' }),
-            }}
-          >
-            <BoardRow entry={entry} now={now} asking={decisions.shownFor(entry.id).length > 0} onOpen={onOpen} />
-            {entry.group === 'waiting' && <EntryRequests entry={entry} decisions={decisions} onOpen={onOpen} />}
-          </ListItem>
-        ))}
+        {/* One flat list, not one per project: a row that changes project keeps its half-given answer. */}
+        {group.projects.flatMap(({ project, entries }) => [
+          ...(hasProjects ? [<ProjectHeader key={`project:${project?.key ?? ''}`} project={project} />] : []),
+          ...entries.map(entry => (
+            <ListItem key={entry.id} sx={{ flexDirection: 'column', alignItems: 'stretch', gap: 0 }}>
+              <BoardRow entry={entry} now={now} asking={decisions.shownFor(entry.id).length > 0} onOpen={onOpen} />
+              {entry.group === 'waiting' && <EntryRequests entry={entry} decisions={decisions} onOpen={onOpen} />}
+            </ListItem>
+          )),
+        ])}
       </List>
     </Box>
+  );
+}
+
+function ProjectHeader({ project }: { project: BoardProject | undefined }) {
+  const name = project?.name ?? 'No project';
+  return (
+    <ListItem sx={{ minHeight: 0, px: 1.5, py: 0.75, bgcolor: 'background.level1' }} data-testid="agents-place-project">
+      <Typography level="body-xs" fontWeight="lg" textColor="text.secondary" noWrap title={project?.directory ?? name}>
+        {name}
+      </Typography>
+    </ListItem>
   );
 }
 

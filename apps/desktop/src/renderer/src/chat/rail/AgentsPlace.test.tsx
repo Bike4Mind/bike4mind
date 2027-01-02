@@ -2,7 +2,14 @@
 import { chatBackedHostBridge } from '../../__fixtures__/chatBackedHostBridge';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChatHeldRelay, ChatSessionStatus, ChatSessionSummary, ChatStreamEvent, ChatToolCall } from '@shared/chat';
+import type {
+  ChatHeldRelay,
+  ChatProject,
+  ChatSessionStatus,
+  ChatSessionSummary,
+  ChatStreamEvent,
+  ChatToolCall,
+} from '@shared/chat';
 import type { WorkerTask } from '@shared/orchestration';
 import { sessionFixture } from '../orchestrator/sessionFixture';
 import { createThemedMount, el, query } from '../orchestrator/testUtils';
@@ -289,6 +296,21 @@ describe('AgentsPlace requests', () => {
     themed.unmount();
     await raise('s1', shell('p2'));
     expect(chat.getSession).not.toHaveBeenCalled();
+  });
+
+  it('heads rows with their project, and keeps a half-given answer when the project arrives late', async () => {
+    parked.a = [ask('p1')];
+    await render([session('a', 2), session('b', 1)]);
+    expect(query('agents-place-project')).toBeNull();
+    const typed = within('a', 'chat-question-other-input-0') as HTMLInputElement;
+    await typeOther(typed, 'release');
+
+    const project = { directory: '/work/app', name: 'app' } as ChatProject;
+    await render([session('a', 2, { project }), session('b', 3)]);
+    const headers = [...document.querySelectorAll('[data-testid="agents-place-project"]')];
+    expect(headers.map(header => header.textContent)).toEqual(['app', 'No project']);
+    expect(within('a', 'chat-question-other-input-0')).toBe(typed);
+    expect(typed.value).toBe('release');
   });
 
   it('drops the row once its session waits on nothing', async () => {
