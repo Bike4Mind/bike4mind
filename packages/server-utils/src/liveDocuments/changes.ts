@@ -1,7 +1,7 @@
 import {
   LIVE_DOCUMENT_RESTORE_DAYS,
   ORG_ARTIFACT_ROLES,
-  organizationMemberRole,
+  orgMemberHasPermission,
   type IUserDocument,
   type LiveDocumentAccessChange,
   type LiveDocumentCreateResponse,
@@ -135,9 +135,8 @@ export async function changeLiveDocumentAccess(
     } else if (userId && change.role === null) {
       await LiveDocumentRoleModel.deleteOne({ documentId, userId }).session(session);
     } else if (userId && change.role) {
-      const teamRole = organizationMemberRole(organization, userId);
-      if (teamRole === 'owner' || teamRole === 'manager') {
-        throw new BadRequestError('Owners and managers can always manage this.');
+      if (orgMemberHasPermission(organization, userId, 'manageContent')) {
+        throw new BadRequestError('People who manage team content can always manage this.');
       }
       const isMember = await liveDocumentRoleRepository.setForMember(
         { organizationId: document.organizationId, documentId, userId, role: change.role },

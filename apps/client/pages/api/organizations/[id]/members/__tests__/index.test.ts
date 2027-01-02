@@ -79,6 +79,7 @@ const getRoster = vi.hoisted(() =>
       id: 'org1',
       userId: 'owner1',
       adminUserIds: ['manager1'],
+      customRoles: [{ id: 'r1', name: 'Auditor', permissions: ['viewAudit'], memberUserIds: ['member2', 'manager1'] }],
       users: [
         { userId: 'manager1', permissions: ['read'] },
         { userId: 'member2', permissions: ['read'] },
@@ -292,6 +293,15 @@ describe('GET /api/organizations/[id]/members - roster visibility by role', () =
   ])('gives the %s every member with their email', async (_role, user) => {
     const roster = await fetchRoster(user);
     expect(roster.map(member => member.email)).toEqual(['olive@acme.test', 'max@acme.test', 'mia@acme.test']);
+  });
+
+  it("names each member's custom role to everyone, without its permissions", async () => {
+    const roster = await fetchRoster({ id: 'manager1' });
+    // The manager is also on the role's list, and reads as a manager.
+    expect(roster.map(member => member.customRole)).toEqual([null, null, { id: 'r1', name: 'Auditor' }]);
+    const plain = await fetchRoster({ id: 'member2' });
+    expect(plain[2].customRole).toEqual({ id: 'r1', name: 'Auditor' });
+    expect(JSON.stringify(plain)).not.toContain('viewAudit');
   });
 
   it('gives a plain member names only, with no email anywhere in the response', async () => {

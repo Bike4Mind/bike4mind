@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
+import { ORG_ROLE_PERMISSIONS } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 
 /**
@@ -81,6 +82,29 @@ describe('PUT /api/organizations/[id]/admins - appointee eligibility', () => {
 
     expect(update).toHaveBeenCalledWith({ id: 'org1', adminUserIds: ['member1'], billingManagerUserIds: [] });
     expect(res._getStatusCode()).toBe(200);
+  });
+
+  it('takes an appointed manager off their custom role, and audits it', async () => {
+    const role = { id: 'r1', name: 'Auditor', description: '', permissions: ['viewAudit'] };
+    findById.mockResolvedValue({
+      ...org([
+        { userId: 'member1', permissions: ['read'] },
+        { userId: 'member2', permissions: ['read'] },
+      ]),
+      customRoles: [{ ...role, memberUserIds: ['member1', 'member2'] }],
+    });
+    await put(['member1']).run();
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({ adminUserIds: ['member1'], customRoles: [{ ...role, memberUserIds: ['member2'] }] })
+    );
+    expect(recordAdminActionFromRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        changes: expect.arrayContaining([
+          { field: 'customRoles', before: [{ userId: 'member1', role: 'Auditor' }], after: [] },
+        ]),
+      })
+    );
   });
 
   it('moves an appointed billing manager off the billing list, keeping the others', async () => {
@@ -237,6 +261,56 @@ describe('PUT /api/organizations/[id]/admins - appointee eligibility', () => {
 
     await expect(run()).rejects.toThrow(ForbiddenError);
     expect(update).not.toHaveBeenCalled();
+  });
+
+  describe('from a co-owner', () => {
+    const rows = ['co', 'co2', 'mgr', 'a'].map(userId => ({ userId, permissions: ['read'] }));
+    const actor = { id: 'co', isAdmin: false };
+    beforeEach(() => {
+      findById.mockResolvedValue({ ...org(rows), coOwnerUserIds: ['co', 'co2'], adminUserIds: ['mgr'] });
+    });
+
+    it('appoints and removes managers', async () => {
+      await put(['a'], actor).run();
+      expect(update).toHaveBeenCalledWith({ id: 'org1', adminUserIds: ['a'], billingManagerUserIds: [] });
+    });
+
+    it.each([
+      ['a co-owner', actor],
+      ['the owner', { id: 'owner1', isAdmin: false }],
+    ])('refuses to list a co-owner as a manager, even for %s', async (_label, user) => {
+      await expect(put(['mgr', 'co2'], user).run()).rejects.toThrow(BadRequestError);
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a manager, who lacks manageRoles', async () => {
+      await expect(put(['mgr', 'a'], { id: 'mgr', isAdmin: false }).run()).rejects.toThrow(ForbiddenError);
+      expect(update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('from a custom role with manageRoles', () => {
+    const actor = { id: 'lead', isAdmin: false };
+    const teamWhereLeadHolds = (permissions: string[]) => ({
+      ...org(['lead', 'mgr', 'a'].map(userId => ({ userId, permissions: ['read'] }))),
+      adminUserIds: ['mgr'],
+      customRoles: [{ id: 'r1', name: 'Lead', description: '', permissions, memberUserIds: ['lead'] }],
+    });
+
+    it.each([
+      ['add', ['mgr', 'a']],
+      ['remove', []],
+    ])('refuses to %s a manager without the permissions a manager has', async (_label, adminUserIds) => {
+      findById.mockResolvedValue(teamWhereLeadHolds(['manageRoles']));
+      await expect(put(adminUserIds, actor).run()).rejects.toThrow(ForbiddenError);
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it('adds and removes managers with every permission a manager has', async () => {
+      findById.mockResolvedValue(teamWhereLeadHolds(['manageRoles', ...ORG_ROLE_PERMISSIONS.manager]));
+      await put(['a'], actor).run();
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ adminUserIds: ['a'] }));
+    });
   });
 
   it('lets a platform admin appoint an eligible member', async () => {

@@ -30,7 +30,7 @@ interface PendingInvitationsTableProps {
   isError: boolean;
   /** Viewer may resend and cancel (`isOrgMember` and `isOrgOwnerOrCurrentAdmin`, the invite routes' gates). */
   canManage: boolean;
-  /** Only the owner tier may resend an admin invite (invite-resend.ts). */
+  /** Resending an admin invite takes `manageRoles` (invite-resend.ts). */
   canGrantAdmin: boolean;
   currentUserId?: string;
 }

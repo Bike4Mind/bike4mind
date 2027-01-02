@@ -3,8 +3,8 @@ import { Autocomplete, Card, FormControl, FormHelperText, FormLabel, Stack, Typo
 import type { IOrganizationDocument, IUserDocument, WithId } from '@bike4mind/common';
 
 /**
- * Who may publish as the org besides its owner (stored as `publisherUserIds`; billing owner and
- * platform admin only). Controlled: OrganizationGroups owns the staged selection and the one save bar,
+ * Who may publish as the org besides its owner (stored as `publisherUserIds`; editing takes
+ * `manageRoles`). Controlled: OrganizationGroups owns the staged selection and the one save bar,
  * and renders this only while official publishing is on. Modelled on OrgAdminsEditor in
  * OrganizationGroups.tsx; read its comments for why chips resolve against the full roster.
  */
@@ -14,7 +14,7 @@ const OrgPublishersEditor: FC<{
   members: IUserDocument[];
   /** The subset that may be newly added. */
   assignableMembers: IUserDocument[];
-  /** The owner sees "you"; a platform admin sees the owner named. */
+  /** The owner sees "you"; anyone else sees the owner named. */
   viewerIsOwner: boolean;
   selected: string[];
   onSelectedChange: (ids: string[]) => void;

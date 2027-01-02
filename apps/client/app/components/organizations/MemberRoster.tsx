@@ -25,6 +25,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import OrganizationUserCard, { OrganizationRosterRow } from './UserCard';
 import {
+  byRoleName,
   filterMembers,
   MEMBER_ROLES,
   paginate,
@@ -73,7 +74,15 @@ const MemberRoster: FC<MemberRosterProps> = ({
   const { t } = useTranslation();
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
-  const [role, setRole] = useState<RoleFilter>('all');
+  const [roleChoice, setRole] = useState<RoleFilter>('all');
+  const customRoles = useMemo(() => byRoleName(organization.customRoles), [organization.customRoles]);
+  // A custom role can be deleted while it is the filter; show everyone rather than an empty list.
+  const role =
+    roleChoice === 'all' ||
+    (MEMBER_ROLES as readonly string[]).includes(roleChoice) ||
+    customRoles.some(({ id }) => id === roleChoice)
+      ? roleChoice
+      : 'all';
   const [sortKey, setSortKey] = useState<RosterSortKey>('name');
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
   const [page, setPage] = useState(1);
@@ -273,6 +282,7 @@ const MemberRoster: FC<MemberRosterProps> = ({
         >
           {selectOption('role', 'all', 'All roles')}
           {MEMBER_ROLES.map(key => selectOption('role', key, t(`organization.roles.${key}`)))}
+          {customRoles.map(({ id, name }) => selectOption('role', id, name))}
         </Select>
         <Select
           size="sm"

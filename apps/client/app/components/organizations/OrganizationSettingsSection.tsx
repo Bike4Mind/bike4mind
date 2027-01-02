@@ -1,6 +1,13 @@
 import { FC, useState, useMemo } from 'react';
 import { Card, Typography, Box, Button, Stack, Textarea, FormControl, FormLabel, FormHelperText } from '@mui/joy';
-import { IOrganizationDocument, orgAclRowConfersMembership, WithId } from '@bike4mind/common';
+import {
+  IOrganizationDocument,
+  orgAclRowConfersMembership,
+  orgMemberHasPermission,
+  organizationMemberRole,
+  type OrganizationMemberRole,
+  WithId,
+} from '@bike4mind/common';
 import { useTransferOrganizationOwnership, useUpdateOrganization } from '@client/app/hooks/data/organizations';
 import { useGetOrganizationUsers } from '@client/app/hooks/data/user';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -14,6 +21,9 @@ import OrganizationGeneralSection from './OrganizationGeneralSection';
 import { canManageOrgSettings, canViewOrgBilling } from '@client/app/routes/organizations/orgTabAccess';
 import { OrganizationSharingSettings } from './OrganizationSharingSettings';
 import OwnerOnlyNote from './OwnerOnlyNote';
+
+/** The roles transferOwnership accepts as the next owner. */
+const TRANSFERABLE_ROLES: readonly (OrganizationMemberRole | null)[] = ['coOwner', 'manager'];
 
 const MAX_SYSTEM_PROMPT_LENGTH = 10000; // ~2500 tokens
 
@@ -34,6 +44,8 @@ const OrganizationSettingsSection: FC<{ organization: WithId<IOrganizationDocume
   // The owner tier of organizationService.transferOwnership (a platform admin reaches it only if the
   // Settings tab is open to them); a personal org has no successor.
   const canTransferOwnership = canDeleteOrg && !organization.personal;
+  // No platform-admin arm, like the data-export routes.
+  const canExportData = !!currentUser && orgMemberHasPermission(organization, currentUser.id, 'exportData');
   const canEditProfile = canManageOrgSettings(currentUser, organization);
   const [transferOpen, setTransferOpen] = useState(false);
   const transferOwnership = useTransferOrganizationOwnership();
@@ -41,22 +53,20 @@ const OrganizationSettingsSection: FC<{ organization: WithId<IOrganizationDocume
     canTransferOwnership ? organization.id : null
   );
   const transferCandidates = useMemo<TransferCandidate[]>(() => {
-    const managerIds = new Set((organization.adminUserIds ?? []).map(String));
     // The same eligibility transferOwnership enforces, so the list never offers a target it refuses.
     const memberRows = new Map((organization.users ?? []).map(row => [String(row.userId), row]));
     return (members ?? [])
       .filter(member => {
         const row = memberRows.get(member.id);
         return (
-          member.id !== organization.userId &&
-          managerIds.has(member.id) &&
+          TRANSFERABLE_ROLES.includes(organizationMemberRole(organization, member.id)) &&
           !member.isBanned &&
           !!row &&
           orgAclRowConfersMembership(row)
         );
       })
       .map(member => ({ id: member.id, name: member.name, email: member.email }));
-  }, [members, organization.adminUserIds, organization.userId, organization.users]);
+  }, [members, organization]);
 
   const handleTransfer = async (newOwnerId: string) => {
     await transferOwnership.mutateAsync({ organizationId: organization.id, newOwnerId });
@@ -105,49 +115,51 @@ const OrganizationSettingsSection: FC<{ organization: WithId<IOrganizationDocume
 
   return (
     <Stack spacing={3} className="organization-settings-container">
-      <OrganizationGeneralSection organization={organization} canEditProfile={canEditProfile} />
-      <OrganizationSharingSettings organization={organization} />
-      {/* Team System Prompt */}
-      <Card variant="outlined">
-        <Typography level="title-sm" sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
-          Team System Prompt
-        </Typography>
-        <Stack spacing={2} sx={{ p: 2 }}>
-          <FormControl disabled={!canEditProfile || updateOrganization.isPending}>
-            <FormLabel>Team-wide AI Context</FormLabel>
-            <Textarea
-              value={systemPrompt}
-              disabled={!canEditProfile || updateOrganization.isPending}
-              onChange={e => setSystemPrompt(e.target.value)}
-              placeholder="Enter custom context that will be included in all AI conversations for team members. For example: 'Our company specializes in lunar space elevators, not Earth-based ones. Always focus on lunar applications when discussing space elevator technology.'"
-              minRows={4}
-              maxRows={12}
-              slotProps={{
-                textarea: {
-                  maxLength: MAX_SYSTEM_PROMPT_LENGTH,
-                  'data-testid': 'organization-settings-system-prompt-input',
-                },
-              }}
-              sx={{
-                minHeight: '120px',
-              }}
-            />
-            <FormHelperText>
-              {systemPrompt.length.toLocaleString()} / {MAX_SYSTEM_PROMPT_LENGTH.toLocaleString()} characters (~
-              {Math.round(systemPrompt.length / 4).toLocaleString()} tokens)
-            </FormHelperText>
-          </FormControl>
-          <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
-            This prompt is automatically injected into every AI conversation for all team members. Use it to provide
-            domain-specific context, correct model biases, or establish organizational guidelines.
-          </Typography>
-        </Stack>
-      </Card>
+      {canEditProfile && (
+        <>
+          <OrganizationGeneralSection organization={organization} canEditProfile={canEditProfile} />
+          <OrganizationSharingSettings organization={organization} />
+          {/* Team System Prompt */}
+          <Card variant="outlined">
+            <Typography level="title-sm" sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
+              Team System Prompt
+            </Typography>
+            <Stack spacing={2} sx={{ p: 2 }}>
+              <FormControl disabled={!canEditProfile || updateOrganization.isPending}>
+                <FormLabel>Team-wide AI Context</FormLabel>
+                <Textarea
+                  value={systemPrompt}
+                  disabled={!canEditProfile || updateOrganization.isPending}
+                  onChange={e => setSystemPrompt(e.target.value)}
+                  placeholder="Enter custom context that will be included in all AI conversations for team members. For example: 'Our company specializes in lunar space elevators, not Earth-based ones. Always focus on lunar applications when discussing space elevator technology.'"
+                  minRows={4}
+                  maxRows={12}
+                  slotProps={{
+                    textarea: {
+                      maxLength: MAX_SYSTEM_PROMPT_LENGTH,
+                      'data-testid': 'organization-settings-system-prompt-input',
+                    },
+                  }}
+                  sx={{
+                    minHeight: '120px',
+                  }}
+                />
+                <FormHelperText>
+                  {systemPrompt.length.toLocaleString()} / {MAX_SYSTEM_PROMPT_LENGTH.toLocaleString()} characters (~
+                  {Math.round(systemPrompt.length / 4).toLocaleString()} tokens)
+                </FormHelperText>
+              </FormControl>
+              <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
+                This prompt is automatically injected into every AI conversation for all team members. Use it to provide
+                domain-specific context, correct model biases, or establish organizational guidelines.
+              </Typography>
+            </Stack>
+          </Card>
+        </>
+      )}
 
       {/* Danger Zone */}
-      {currentUser?.id === organization.userId && (
-        <OrganizationExportSection key={organization.id} organizationId={organization.id} />
-      )}
+      {canExportData && <OrganizationExportSection key={organization.id} organizationId={organization.id} />}
       {canDeleteOrg && (
         <Card variant="outlined">
           <Typography level="title-sm" sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
@@ -157,7 +169,7 @@ const OrganizationSettingsSection: FC<{ organization: WithId<IOrganizationDocume
             {canTransferOwnership && (
               <Stack spacing={1} alignItems="flex-start">
                 <Typography level="body-sm">
-                  Hand this team, including its billing, to one of its managers. You stay on as a member and can then
+                  Hand this team, including its billing, to a co-owner or manager. You stay on as a member and can then
                   leave.
                 </Typography>
                 <Button
@@ -175,7 +187,7 @@ const OrganizationSettingsSection: FC<{ organization: WithId<IOrganizationDocume
                     sx={{ color: 'text.tertiary' }}
                     data-testid="organization-settings-transfer-hint"
                   >
-                    Make someone a manager from the Members tab first.
+                    Make someone a co-owner or manager from the Members tab first.
                   </Typography>
                 )}
               </Stack>
@@ -196,7 +208,7 @@ const OrganizationSettingsSection: FC<{ organization: WithId<IOrganizationDocume
       )}
       {!canDeleteOrg && (
         <OwnerOnlyNote testId="organization-settings-owner-only">
-          {t('organization.access_notice.settings_locked')}
+          {t(`organization.access_notice.${canExportData ? 'settings_locked_transfer' : 'settings_locked'}`)}
         </OwnerOnlyNote>
       )}
       <OrgFormSaveBar

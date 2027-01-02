@@ -1,4 +1,4 @@
-import type { IOrganizationDocument, WithId } from '@bike4mind/common';
+import { listedOrgRoleHolderIds, type IOrganizationDocument, type WithId } from '@bike4mind/common';
 import {
   dataLakeAccessGrantRepository,
   dataLakeGrantOfferRepository,
@@ -37,11 +37,14 @@ type OwnedOrganizations = {
 // The owner is not a `users[]` row, so any row or role-list entry that is not the owner is another person.
 // Deliberately counts rows that do not confer membership: refusing is safe, deleting someone's org is not.
 const hasOtherMembers = (
-  org: Pick<IOrganizationDocument, 'users' | 'adminUserIds' | 'billingManagerUserIds'>,
+  org: Pick<
+    IOrganizationDocument,
+    'userId' | 'users' | 'coOwnerUserIds' | 'adminUserIds' | 'billingManagerUserIds' | 'customRoles'
+  >,
   ownerId: string
 ): boolean =>
   (org.users ?? []).some(row => String(row.userId) !== ownerId) ||
-  [...(org.adminUserIds ?? []), ...(org.billingManagerUserIds ?? [])].some(id => String(id) !== ownerId);
+  listedOrgRoleHolderIds(org).some(id => String(id) !== ownerId);
 
 /** The organizations the user is billing owner of, split by whether anyone else belongs to them. */
 export async function classifyOwnedOrganizations(userId: string): Promise<OwnedOrganizations> {

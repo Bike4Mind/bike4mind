@@ -12,6 +12,7 @@ const ConfirmationModal = () => {
     okLabel = 'Ok',
     cancelLabel = 'Cancel',
     onOk,
+    keepOpenOnError,
   } = useConfirmationModal();
   const [loading, setLoading] = useState(false);
   const setConfirmationModal = useConfirmationModal.setState;
@@ -22,6 +23,10 @@ const ConfirmationModal = () => {
       await onOk();
     } catch (e) {
       console.log('An Error has occured on confirmation', e);
+      if (keepOpenOnError) {
+        setLoading(false);
+        return;
+      }
     }
 
     setLoading(false);
@@ -63,6 +68,7 @@ const ConfirmationModal = () => {
             color={type === 'danger' ? 'danger' : 'primary'}
             onClick={handleOk}
             disabled={loading}
+            loading={loading && keepOpenOnError}
             sx={{ borderRadius: '6px' }}
           >
             {okLabel}

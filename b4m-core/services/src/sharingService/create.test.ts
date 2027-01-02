@@ -790,8 +790,14 @@ describe('sharingService - createInvite (organization arm authority)', () => {
 
     it.each([
       ['the owner', OWNER_ID, false],
+      ['a co-owner', 'co-owner-1', false],
       ['a platform admin', 'platform-1', true],
     ])('lets %s invite an admin', async (_who, id, isAdmin) => {
+      db.organizations.findById.mockResolvedValue({
+        ...organization,
+        coOwnerUserIds: ['co-owner-1'],
+        users: [...organization.users, { userId: 'co-owner-1', permissions: ['read'] }],
+      });
       const invite = await createWith(asUser(id, isAdmin), [Permission.share, Permission.update, Permission.read]);
 
       expect(invite.permissions).toEqual([Permission.read, Permission.update, Permission.share]);

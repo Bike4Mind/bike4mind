@@ -1,11 +1,13 @@
-import { organizationMemberRole, type OrgRoleSubject } from '@bike4mind/common';
+import { orgCustomRoleOf, organizationMemberRole, type OrgRoleSubject } from '@bike4mind/common';
 import { resolveSubscriptionSource, type ISubscription } from '@bike4mind/server-utils/lib/subscriptions/types';
 import { SUBSCRIPTION_PLANS, TEAM_PLAN } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 
-export type OrgRole = 'owner' | 'admin' | 'billingManager' | 'member';
+/** A built-in role, with Manager reported as `admin`; a custom role is `custom: <its name>`. */
+export type OrgRole = 'owner' | 'coOwner' | 'admin' | 'billingManager' | 'member' | `custom: ${string}`;
 
 export const orgRoleOf = (org: OrgRoleSubject, userId: string): OrgRole => {
   const role = organizationMemberRole(org, userId);
+  if (role === 'custom') return `custom: ${orgCustomRoleOf(org, userId)?.name ?? ''}`;
   return role === 'manager' ? 'admin' : (role ?? 'member');
 };
 

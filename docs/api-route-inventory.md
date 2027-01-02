@@ -1411,6 +1411,8 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/organizations/[id]/pendingUsers` | GET | jwt+key | - | - | no | - | 1: `hooks/data/user.ts` |
 | `/api/organizations/[id]/publishers` | PUT | jwt | - | - | no | - | 1: `utils/groupsAPICalls.ts` |
 | `/api/organizations/[id]/retention` | GET, POST, PUT | jwt | - | - | no | - | 1: `components/organizations/OrganizationRetentionSection.tsx` |
+| `/api/organizations/[id]/roles` | GET, POST | jwt | - | - | no | - | 1: `hooks/data/orgRoles.ts` |
+| `/api/organizations/[id]/roles/[roleId]` | PATCH, DELETE | jwt | - | - | no | - | 0 |
 | `/api/organizations/[id]/spaces` | GET | jwt | - | - | no | - | 1: `hooks/data/orgSpaces.ts` |
 | `/api/organizations/[id]/spaces/[spaceId]` | GET | jwt | - | - | no | - | 0 |
 | `/api/organizations/[id]/storage-usage` | GET | jwt | - | - | no | - | 1: `hooks/data/useOrgStorageUsage.ts` |

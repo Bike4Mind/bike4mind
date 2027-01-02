@@ -144,7 +144,7 @@ describe('userApiKeyService - updateEmbedKey', () => {
     );
 
     expect(result.agentId).toBe('agent-2');
-    expect(orgs.findIdsAdministeredBy).toHaveBeenCalledWith('admin-user');
+    expect(orgs.findIdsAdministeredBy).toHaveBeenCalledWith('admin-user', 'manageKeys');
     expect(repo.findByOrganizationIdsAndId).toHaveBeenCalledWith(['org-1'], 'key-1');
     expect(repo.update).toHaveBeenCalled();
   });

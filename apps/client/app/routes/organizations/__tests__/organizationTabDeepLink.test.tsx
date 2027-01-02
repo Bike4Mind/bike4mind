@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
-import { IOrganizationDocument, Permission } from '@bike4mind/common';
+import { IOrganizationDocument, Permission, type OrgPermission } from '@bike4mind/common';
 import en from '@client/app/locales/en.json';
 import { OrganizationTabs } from '../orgTabAccess';
 import OrganizationPage from '../$id';
@@ -71,6 +71,9 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@client/app/components/common/Breadcrumbs', () => ({ default: () => null }));
 vi.mock('@client/app/components/organizations/TeamOnboardingChecklist', () => ({ default: () => null }));
 vi.mock('@client/app/components/organizations/Member', () => ({ default: () => null }));
+vi.mock('@client/app/components/organizations/OrganizationRoles', () => ({
+  default: () => <div data-testid="roles-contents" />,
+}));
 vi.mock('@client/app/components/organizations/OrganizationGroups', () => ({ default: () => null }));
 vi.mock('@client/app/components/organizations/OrganizationBillingSection', () => ({ default: () => null }));
 vi.mock('@client/app/components/organizations/OrganizationSettingsSection', () => ({ default: () => null }));
@@ -318,7 +321,7 @@ describe('organization detail page - ?tab= deep link', () => {
     expect(screen.queryByRole('tab', { name: 'Settings' })).toBeNull();
     expect(screen.queryByTestId('model-policy-editor')).toBeNull();
     expect(screen.getByTestId('organization-tab-denied-notice').textContent).toBe(
-      'Only the team owner and managers can open Settings. Ask the owner if you need it.'
+      'Your role in this team does not include Settings. Ask the owner if you need it.'
     );
   });
 
@@ -355,7 +358,7 @@ describe('organization detail page - ?tab= deep link', () => {
     renderThroughLoad();
 
     expect(screen.getByTestId('organization-tab-denied-notice').textContent).toBe(
-      'Only the team owner and managers can open Usage. Ask the owner if you need it.'
+      'Your role in this team does not include Usage. Ask the owner if you need it.'
     );
   });
 
@@ -368,7 +371,7 @@ describe('organization detail page - ?tab= deep link', () => {
     expect(selectedTabName()).toBe('Overview');
     expect(screen.queryByRole('tab', { name: 'Settings' })).toBeNull();
     expect(screen.getByTestId('organization-tab-denied-notice').textContent).toBe(
-      'Only the team owner and managers can open Settings. Ask the owner if you need it.'
+      'Your role in this team does not include Settings. Ask the owner if you need it.'
     );
     expect(searchParams.current).toEqual({ tab: 'settings' });
     expect(navigateSpy).not.toHaveBeenCalled();
@@ -381,8 +384,57 @@ describe('organization detail page - ?tab= deep link', () => {
     renderThroughLoad();
 
     expect(screen.getByTestId('organization-tab-denied-notice').textContent).toBe(
-      'Only the team owner can open Billing. Ask the owner if you need it.'
+      'Your role in this team does not include Billing. Ask the owner if you need it.'
     );
+  });
+
+  describe('Roles tab', () => {
+    const withCustomRole = (permissions: OrgPermission[]) =>
+      ({
+        ...ORG,
+        customRoles: [{ id: 'r1', name: 'Lead', permissions, memberUserIds: ['reader1'] }],
+      }) as unknown as IOrganizationDocument;
+    const open = (org: IOrganizationDocument, tab = 'roles') => {
+      searchParams.current = { tab };
+      orgQuery.current = { data: org, isLoading: false, isError: false, error: undefined };
+      render(wrapper(<OrganizationPage />));
+    };
+    const notice = () => screen.queryByTestId('organization-tab-denied-notice')?.textContent;
+
+    it('opens for the owner, right after Members', () => {
+      open(ORG);
+      expect(selectedTabName()).toBe('Roles');
+      expect(screen.getByTestId('roles-contents')).toBeTruthy();
+      const names = screen.getAllByRole('tab').map(tab => tab.textContent);
+      expect(names[names.findIndex(name => name?.startsWith('Members')) + 1]).toBe('Roles');
+    });
+
+    it('opens for a custom role with Manage roles', () => {
+      user.current = { id: 'reader1' };
+      open(withCustomRole(['manageRoles']));
+      expect(selectedTabName()).toBe('Roles');
+    });
+
+    it('sends a member who follows a link to Overview, with the notice', () => {
+      user.current = { id: 'reader1' };
+      open(ORG);
+      expect(selectedTabName()).toBe('Overview');
+      expect(screen.queryByTestId('roles-contents')).toBeNull();
+      expect(notice()).toBe('Your role in this team does not include Roles. Ask the owner if you need it.');
+    });
+
+    it('does not exist on a personal team', () => {
+      open({ ...ORG, personal: true } as IOrganizationDocument);
+      expect(selectedTabName()).toBe('Overview');
+      expect(notice()).toBeUndefined();
+    });
+
+    it('explains a refused tab to a custom role that manages members', () => {
+      user.current = { id: 'reader1' };
+      open(withCustomRole(['manageMembers']), 'usage');
+      expect(selectedTabName()).toBe('Overview');
+      expect(notice()).toBe('Your role in this team does not include Usage. Ask the owner if you need it.');
+    });
   });
 
   it.each(['groups', 'domains'])('does not tell the owner of a personal team to ask the owner for %s', tab => {
@@ -773,6 +825,7 @@ describe('organization detail page - grouped rail and tab headers', () => {
     expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual([
       'Overview',
       'Members',
+      'Roles',
       'Library',
       'Groups',
       'Usage',

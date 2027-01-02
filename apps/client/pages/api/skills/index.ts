@@ -30,7 +30,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.SKILLS_WRITE], grandfathe
     // Surface system skills to admins and org-scoped skills to the orgs they
     // administer, so a creator can find a scoped skill in their listing.
     const isAdmin = Boolean(req.user!.isAdmin);
-    const adminOrganizationIds = await organizationRepository.findIdsAdministeredBy(req.user!.id);
+    const adminOrganizationIds = await organizationRepository.findIdsAdministeredBy(req.user!.id, 'manageContent');
 
     const result = await skillRepository.searchAccessible(
       req.user!.id,

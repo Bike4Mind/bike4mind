@@ -3,11 +3,12 @@ import {
   WithId,
   hasOrgPermission,
   isOrgOwnerOrCurrentAdmin,
-  isOrgOwnerOrPlatformAdmin,
+  organizationMemberRole,
 } from '@bike4mind/common';
 import { AdminPageHeader, SegmentedControl } from '@client/app/components/admin/shared';
 import Breadcrumbs from '@client/app/components/common/Breadcrumbs';
 import OrganizationMembers from '@client/app/components/organizations/Member';
+import OrganizationRoles from '@client/app/components/organizations/OrganizationRoles';
 import OrganizationLibrarySection from '@client/app/components/organizations/OrganizationLibrarySection';
 import OrganizationGroups from '@client/app/components/organizations/OrganizationGroups';
 import OrganizationBillingSection from '@client/app/components/organizations/OrganizationBillingSection';
@@ -63,6 +64,7 @@ import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
 import GroupOutlinedIcon from '@mui/icons-material/GroupOutlined';
 import GroupWorkOutlinedIcon from '@mui/icons-material/GroupWorkOutlined';
 import EventAvailableOutlinedIcon from '@mui/icons-material/EventAvailableOutlined';
+import AdminPanelSettingsOutlinedIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import InsightsOutlinedIcon from '@mui/icons-material/InsightsOutlined';
 import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined';
@@ -76,9 +78,10 @@ import {
   canManageOrgApiKeys,
   canManageOrgConnectors,
   canManageOrgDomains,
-  canManageOrgGroups,
   canManageOrgIntegrations,
-  canManageOrgSettings,
+  canManageOrgRoles,
+  canOpenOrgGroups,
+  canOpenOrgSettings,
   canViewOrgAnalysis,
   canViewOrgBilling,
   canViewOrgAudit,
@@ -113,6 +116,12 @@ const RAIL_GROUPS: ReadonlyArray<{ key: 'team' | 'insights' | 'integrations' | '
     tabs: [
       { tab: OrganizationTabs.Overview, icon: <BusinessOutlinedIcon />, visible: () => true },
       { tab: OrganizationTabs.Members, icon: <GroupOutlinedIcon />, visible: () => true },
+      {
+        tab: OrganizationTabs.Roles,
+        icon: <AdminPanelSettingsOutlinedIcon />,
+        visible: a => !!a.canManageRoles,
+        testId: 'organization-roles-tab',
+      },
       {
         tab: OrganizationTabs.Library,
         icon: <LocalLibraryOutlinedIcon />,
@@ -222,17 +231,18 @@ const OrganizationPage: FC = () => {
   // section asks the org permission its routes check - see orgTabAccess.ts for each rule.
   const access = useMemo<OrgTabAccess>(
     () => ({
-      canManageOrg: canManageOrgSettings(currentUser, organization),
+      canManageOrg: canOpenOrgSettings(currentUser, organization),
       canViewUsage: canViewOrgUsage(currentUser, organization),
       canViewAnalysis: canViewOrgAnalysis(currentUser, organization),
       canManageIntegrations: canManageOrgIntegrations(currentUser, organization),
-      canManageGroups: canManageOrgGroups(currentUser, organization),
+      canManageGroups: canOpenOrgGroups(currentUser, organization),
       canViewBilling: canViewOrgBilling(currentUser, organization),
       canManageConnectors: canManageOrgConnectors(currentUser, organization),
       canManageApiKeys: canManageOrgApiKeys(currentUser, organization),
       canManageDomains: canManageOrgDomains(currentUser, organization),
       canViewSpaces: spacesEnabled && canViewOrgSpaces(currentUser, organization),
       canViewAudit: canViewOrgAudit(currentUser, organization),
+      canManageRoles: canManageOrgRoles(currentUser, organization),
       seesLockedTabs: !!currentUser && !!organization && isOrgOwnerOrCurrentAdmin(currentUser, organization),
     }),
     [currentUser, organization, spacesEnabled]
@@ -243,8 +253,8 @@ const OrganizationPage: FC = () => {
   const canManageModelPolicy =
     !!currentUser && !!organization && hasOrgPermission(currentUser, organization, 'managePolicies');
 
-  // Only the billing owner or a platform admin may add or remove managers (admins route authz).
-  const canSetAdmins = !!currentUser && !!organization && isOrgOwnerOrPlatformAdmin(currentUser, organization);
+  // Mirrors the admins and publishers routes.
+  const canSetAdmins = !!currentUser && !!organization && hasOrgPermission(currentUser, organization, 'manageRoles');
 
   // A ?tab= deep link can ask for a tab this caller never gets rendered, so the request is sent
   // back through the same visibility rules the rail applies. Resolved during render rather than
@@ -255,11 +265,16 @@ const OrganizationPage: FC = () => {
   // mean different things to different people.
   // A refused tab is named in a notice on Overview, so the link does not silently land elsewhere.
   // Not for a caller who already manages the team: they were refused for another reason (a personal
-  // team has no Groups or Domains; Audit excludes platform admins), so "ask the owner" would mislead.
+  // team has no Groups, Domains or Roles; Audit excludes platform admins), so "ask the owner" would mislead.
+  // A custom role is the exception: it can manage members and still lack the tab's permission.
   const tabView = resolveOrgTabView(requestedTab, access);
   const selectedTab = tabView.tab;
   const audience = tabView.denied && currentUser ? ORG_TAB_AUDIENCE[tabView.denied] : undefined;
-  const deniedAudience = audience === 'managers' && access.seesLockedTabs ? undefined : audience;
+  const holdsCustomRole =
+    !!currentUser && !!organization && organizationMemberRole(organization, currentUser.id) === 'custom';
+  const refusedForAnotherReason =
+    !!access.seesLockedTabs && !holdsCustomRole && (audience === 'managers' || !!organization?.personal);
+  const deniedAudience = refusedForAnotherReason ? undefined : audience;
   const selectedSection = resolveIntegrationSection(requestedSection, access);
   const integrationSections = visibleIntegrationSections(access);
   // Share current grouped tab order and access rules across the rail and phone selector.
@@ -554,6 +569,14 @@ const OrganizationPage: FC = () => {
               {header(OrganizationTabs.Members, { count: activeSeats })}
               {currentUser && <OrganizationMembers organization={organization} />}
             </TabPanel>
+            {access.canManageRoles && (
+              <TabPanel value={OrganizationTabs.Roles} {...panelAccessibility(OrganizationTabs.Roles)}>
+                {/* Mounted on open, so the roles are not fetched with the page. */}
+                {selectedTab === OrganizationTabs.Roles && (
+                  <OrganizationRoles key={organization.id} organization={organization} />
+                )}
+              </TabPanel>
+            )}
             {access.canManageGroups && (
               <TabPanel value={OrganizationTabs.Groups} {...panelAccessibility(OrganizationTabs.Groups)}>
                 {header(OrganizationTabs.Groups)}

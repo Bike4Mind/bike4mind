@@ -8,6 +8,7 @@ import { scopeMapKey, type ResolveScopeDeps, type ScopeKey } from './resolveScop
 type PlanHolderOrganization = {
   id: string;
   userId: string;
+  coOwnerUserIds?: readonly string[];
   adminUserIds?: readonly string[];
   billingManagerUserIds?: readonly string[];
   users?: readonly { userId: string; permissions?: readonly string[] | null }[];
@@ -23,6 +24,7 @@ export type PaidScopeDeps = {
 
 const planHolderIds = (organization: PlanHolderOrganization): string[] => [
   organization.userId,
+  ...(organization.coOwnerUserIds ?? []),
   ...(organization.adminUserIds ?? []),
   ...(organization.billingManagerUserIds ?? []),
   ...(organization.users ?? []).filter(orgAclRowConfersMembership).map(member => member.userId),
@@ -121,11 +123,12 @@ export function defaultPaidScopeDeps(): PaidScopeDeps {
               $elemMatch: { userId: { $in: [...userIds] }, permissions: { $in: ORG_MEMBERSHIP_ACL_PERMISSIONS } },
             },
           },
+          { coOwnerUserIds: { $in: [...userIds] } },
           { adminUserIds: { $in: [...userIds] } },
           { billingManagerUserIds: { $in: [...userIds] } },
         ],
       })
-        .select('userId users.userId users.permissions adminUserIds billingManagerUserIds')
+        .select('userId users.userId users.permissions coOwnerUserIds adminUserIds billingManagerUserIds')
         .lean<(Omit<PlanHolderOrganization, 'id'> & { _id: unknown })[]>();
       return organizations.map(organization => ({ ...organization, id: String(organization._id) }));
     },

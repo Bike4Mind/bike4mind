@@ -189,6 +189,7 @@
     "roles": {
       "label": "Role",
       "owner": "Owner",
+      "coOwner": "Co-owner",
       "manager": "Manager",
       "billingManager": "Billing manager",
       "member": "Member"
@@ -203,6 +204,7 @@
       "spaces": "Spaces",
       "overview": "Overview",
       "members": "Members",
+      "roles": "Roles",
       "library": "Library",
       "groups": "Groups",
       "usage": "Usage",
@@ -224,6 +226,7 @@
       "spaces": "Spaces that belong to this team, who owns them and who is in them. Read-only.",
       "overview": "Plan and credits for this team.",
       "members": "Seats, pending invitations and roles for everyone on the team.",
+      "roles": "Choose what each role can do. Assign roles from the Members tab.",
       "library": "Shared definitions the team owns. They stay available when their author leaves.",
       "groups": "Appoint managers and organize members into groups.",
       "usage": "Credit spend across the team.",
@@ -261,9 +264,9 @@
       "member_keys": "Member API keys"
     },
     "access_notice": {
-      "owner_only": "Owner only",
-      "denied_owner": "Only the team owner can open {{tab}}. Ask the owner if you need it.",
-      "denied_managers": "Only the team owner and managers can open {{tab}}. Ask the owner if you need it.",
+      "owner_only": "Not part of your role",
+      "denied_owner": "Your role in this team does not include {{tab}}. Ask the owner if you need it.",
+      "denied_managers": "Your role in this team does not include {{tab}}. Ask the owner if you need it.",
       "billing_locked": "Changing the plan, seats and payment details",
       "billing_locked_description": "Credits and seats for this team, read-only.",
       "billing_summary": "What you can see from here",
@@ -271,9 +274,10 @@
       "seats_used": "Seats used",
       "seats_value": "{{current}} of {{max}}",
       "integrations_locked": "Setting up Slack, GitHub and webhooks",
-      "owner_only_label": "Owner only:",
+      "owner_only_label": "Not part of your role:",
       "owner_only_detail": "{{what}}. Ask the team owner; the Members tab shows who that is.",
       "settings_locked": "Exporting team data, transferring ownership and deleting the team",
+      "settings_locked_transfer": "Transferring ownership and deleting the team",
       "no_seats_ask_owner": "No seats available. Ask the team owner to add seats.",
       "seat_limit_add_seats": "All seats are in use. <addSeats>Add seats</addSeats>.",
       "seat_limit_ask_owner": "All seats are in use. Ask the team owner to add seats.",

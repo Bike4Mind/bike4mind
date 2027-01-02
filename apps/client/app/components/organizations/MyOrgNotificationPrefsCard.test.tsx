@@ -39,7 +39,7 @@ describe('MyOrgNotificationPrefsCard', () => {
     mocks.prefs = { role: 'manager', kinds: allKinds(false) };
     render(<MyOrgNotificationPrefsCard organizationId="org1" />, { wrapper: TestWrapper });
     for (const kind of ORG_ALERT_KINDS) expect(toggle(kind).checked).toBe(false);
-    expect(screen.getByTestId('org-alert-prefs-card').textContent).toContain('Managers get no alerts');
+    expect(screen.getByTestId('org-alert-prefs-card').textContent).toContain('You get no alerts');
 
     fireEvent.click(toggle('budget_threshold'));
     expect(mocks.mutate).toHaveBeenCalledWith({ organizationId: 'org1', kinds: { budget_threshold: true } });

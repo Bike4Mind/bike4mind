@@ -26,6 +26,7 @@ import {
   assertCanActOnAdminTarget,
   NotFoundError,
   type ResolveAdminRoles,
+  withoutOrgCustomRoleHolders,
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, secureParameters } from '@bike4mind/utils';
 import type { OrgArtifactRoleDepartureAdapter } from '../organizationService/purgeOrgMembership';
@@ -379,8 +380,10 @@ export async function adminUpdateUser(
     await db.organizations.update({
       id: currentOrg.id,
       users: remainingUsers,
+      coOwnerUserIds: without(currentOrg.coOwnerUserIds),
       adminUserIds: without(currentOrg.adminUserIds),
       billingManagerUserIds: without(currentOrg.billingManagerUserIds),
+      customRoles: withoutOrgCustomRoleHolders(currentOrg.customRoles, [user.id]),
       publisherUserIds: without(currentOrg.publisherUserIds),
     });
     // Naming the organization the user is already in also lands here, and re-adds them below: not a departure.

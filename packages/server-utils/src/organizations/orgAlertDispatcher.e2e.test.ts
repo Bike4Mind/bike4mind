@@ -93,6 +93,17 @@ describe('dispatchOrgAlert', () => {
     expect(publish.mock.calls[0][0].body).toContain(`/organizations/${str(ids.org)}?tab=members`);
   });
 
+  it('notifies an opted-in co-owner', async () => {
+    await Organization.collection.updateOne(
+      { _id: ids.org },
+      { $set: { adminUserIds: [], coOwnerUserIds: [str(ids.optedIn)] } }
+    );
+
+    const result = await dispatchOrgAlert(alert());
+
+    expect(result.recipientUserIds.sort()).toEqual([str(ids.owner), str(ids.optedIn)].sort());
+  });
+
   it('delivers both channels and retains the claim without APP_URL', async () => {
     vi.stubEnv('APP_URL', undefined);
     try {

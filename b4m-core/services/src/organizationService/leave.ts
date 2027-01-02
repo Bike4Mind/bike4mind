@@ -53,8 +53,10 @@ export const leave = async (
   // Self-service, so the departing member is themselves the attributed principal - and the org's
   // own owner can never reach here, since leaving your own organization is refused above.
   const purged = await purgeOrgMembershipArtifacts(user.id, organization, { userId: user.id }, adapters);
+  organization.coOwnerUserIds = purged.coOwnerUserIds;
   organization.adminUserIds = purged.adminUserIds;
   organization.billingManagerUserIds = purged.billingManagerUserIds;
+  organization.customRoles = purged.customRoles;
   organization.publisherUserIds = purged.publisherUserIds;
 
   await adapters.db.organizations.removeMember(organization.id, user.id);

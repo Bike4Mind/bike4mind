@@ -7,7 +7,7 @@ tags: [slack, organization, integration]
 
 # Team Slack Integration
 
-Team owners can connect their team's Slack workspace from the **Integrations** tab of the team page. Once connected, team members can link their personal Slack accounts from their profile.
+Team owners and co-owners can connect their team's Slack workspace from the **Integrations** tab of the team page. Once connected, team members can link their personal Slack accounts from their profile.
 
 ## Connecting Your Workspace
 

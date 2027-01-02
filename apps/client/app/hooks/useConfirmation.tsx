@@ -10,6 +10,8 @@ interface ConfirmationModalStore {
   okLabel?: string;
   onCancel?: () => void;
   cancelLabel?: string;
+  /** Stay open when `onOk` rejects, so the user can retry; `onOk` must then report the failure itself. */
+  keepOpenOnError?: boolean;
   confirm: (value: Partial<Omit<ConfirmationModalStore, 'confirm' | 'open'>>) => void;
 }
 
@@ -26,6 +28,7 @@ export const useConfirmationModal = create<ConfirmationModalStore>(set => ({
       description: undefined,
       okLabel: undefined,
       cancelLabel: undefined,
+      keepOpenOnError: undefined,
       onCancel: undefined,
       onOk: async () => {},
       open: true,

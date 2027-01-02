@@ -12,7 +12,7 @@ import { rateLimit } from '../middlewares/rateLimit';
 import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import {
   BadRequestError,
-  canAdministerOrganization,
+  orgMemberIdsWithPermission,
   InboxType,
   compareSkillFilePaths,
   SKILL_LISTING_MAX_TAGS as MAX_TAGS,
@@ -114,16 +114,16 @@ export type MarketAudience = { orgIds: string[]; spaceIds: string[] };
 export async function audienceIdsFor(userId: string): Promise<MarketAudience> {
   const [member, administered, spaceIds] = await Promise.all([
     organizationRepository.findMembershipOrgIds(userId),
-    organizationRepository.findIdsAdministeredBy(userId),
+    organizationRepository.findIdsAdministeredBy(userId, 'manageContent'),
     spaceIdsWhenEnabled(() => spaceRepository.findIdsForUser(userId)),
   ]);
   return { orgIds: [...new Set([...member, ...administered])], spaceIds };
 }
 
-/** Orgs and Spaces the user may review listings for: org owners and managers, Space owners and admins. */
+/** Orgs and Spaces the user may review listings for: `manageContent` holders, Space owners and admins. */
 export async function adminAudienceIdsFor(userId: string): Promise<MarketAudience> {
   const [orgIds, spaceIds] = await Promise.all([
-    organizationRepository.findIdsAdministeredBy(userId),
+    organizationRepository.findIdsAdministeredBy(userId, 'manageContent'),
     spaceIdsWhenEnabled(() => spaceRepository.findIdsAdministeredBy(userId)),
   ]);
   return { orgIds, spaceIds };
@@ -177,8 +177,8 @@ export function canSeeListing(
 
 /**
  * Who may approve/reject/delist/audit a listing. Public and unlisted: super-admins, but never on
- * their own Public listing. Organization: the org's owner or manager (the `manageContent`
- * predicate, i.e. `findIdsAdministeredBy`), self-approval allowed, or a super-admin. Space: the
+ * their own Public listing. Organization: whoever holds `manageContent` (the
+ * same set as `findIdsAdministeredBy`), self-approval allowed, or a super-admin. Space: the
  * Space's owner or an admin member, on the same terms.
  */
 export function canReviewListing(listing: ISkillListing, actor: MarketActor, adminAudience: MarketAudience): boolean {
@@ -321,9 +321,7 @@ export async function notifyUser(receiverId: string, title: string, message: str
 export async function audienceAdminUserIds(listing: ISkillListing): Promise<string[]> {
   if (listing.visibility === 'organization' && listing.organizationId) {
     const org = await organizationRepository.findById(listing.organizationId);
-    return org
-      ? [org.userId, ...(org.adminUserIds ?? [])].filter(id => Boolean(id) && canAdministerOrganization({ id }, org))
-      : [];
+    return org ? orgMemberIdsWithPermission(org, 'manageContent') : [];
   }
   if (listing.visibility === 'space' && listing.spaceId) {
     const space = await spaceRepository.findLiveById(listing.spaceId);

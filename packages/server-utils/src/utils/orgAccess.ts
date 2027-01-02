@@ -61,8 +61,7 @@ export async function verifyOrgPermission(
 
 /**
  * `verifyOrgPermission(..., 'manageContent')` in the `{ org, canManage }` shape status surfaces
- * expect; `canManage` is always true on success. It admits the same set `canAdministerOrganization`
- * does: a manager counts only with a current `users[]` row, matching `findIdsAdministeredBy`. Guard
+ * expect; `canManage` is always true on success. A role holder counts only with a current `users[]` row. Guard
  * writes with `verifyOrgPermission` itself.
  */
 export async function verifyOrgAdminRead(user: { id: string; isAdmin: boolean }, orgId: string) {

@@ -47,8 +47,10 @@ type PurgeRecord = {
   organizationId?: string | null;
   users?: { userId?: string; sessionId?: string }[];
   sessionIds?: string[];
+  coOwnerUserIds?: string[];
   adminUserIds?: string[];
   billingManagerUserIds?: string[];
+  customRoles?: { memberUserIds?: string[] }[];
   userDetails?: { id: string }[];
   listingIds?: string[];
   tags?: { name: string }[];

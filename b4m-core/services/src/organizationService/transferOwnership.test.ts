@@ -132,6 +132,24 @@ describe('organizationService - transferOwnership', () => {
     ]);
   });
 
+  it('hands ownership to a co-owner and removes only them from coOwnerUserIds', async () => {
+    org = freshOrg({ adminUserIds: [], coOwnerUserIds: ['admin1', 'co2'] });
+    await run(owner);
+    expect(adapters.db.organizations.update.mock.calls[0][0]).toMatchObject({
+      userId: 'admin1',
+      coOwnerUserIds: ['co2'],
+    });
+  });
+
+  it('refuses a co-owner transferring ownership', async () => {
+    org = freshOrg({
+      coOwnerUserIds: ['user9'],
+      users: [...freshOrg().users, { userId: 'user9', permissions: [Permission.read] }],
+    });
+    await expect(run(stranger)).rejects.toThrow(NotFoundError);
+    expect(adapters.db.organizations.update).not.toHaveBeenCalled();
+  });
+
   it('removes only the new owner from billingManagerUserIds', async () => {
     org = freshOrg({ billingManagerUserIds: ['admin1', 'biller1'] });
     await run(owner);
@@ -148,6 +166,15 @@ describe('organizationService - transferOwnership', () => {
     org = freshOrg({ adminUserIds: ['admin1', 'admin2'] });
     await run(owner);
     expect(adapters.db.organizations.update.mock.calls[0][0].adminUserIds).toEqual(['admin2']);
+  });
+
+  it('takes the new owner off a custom role that still lists them', async () => {
+    const role = { id: 'r1', name: 'Auditor', description: '', permissions: ['viewAudit' as const] };
+    org = freshOrg({ customRoles: [{ ...role, memberUserIds: ['admin1', 'other'] }] });
+    await run(owner);
+    expect(adapters.db.organizations.update.mock.calls[0][0].customRoles).toEqual([
+      { ...role, memberUserIds: ['other'] },
+    ]);
   });
 
   it('leaves a null billing contact alone', async () => {

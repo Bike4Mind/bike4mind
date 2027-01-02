@@ -38,7 +38,7 @@ Query-side embedding (searching a lake) does not pass through these levers, so a
 
 ## Spend notifications
 
-When a lever stops, throttles or denies data-lake embedding, the affected lake's owner gets an email, as do the owner, admins and billing managers of the organization that owns the lake or holds an owner or curator grant on it. Each recipient gets a separate message, a notice goes to at most 20 recipients, and a spend-switch or rate-limit notice repeats at most once an hour per lake. A lake also triggers one email when its spend crosses 80% of **Embedding Budget Per Lake (USD)**. A platform-owned lake's notices go to platform admins instead.
+When a lever stops, throttles or denies data-lake embedding, the affected lake's owner gets an email, as do the owner, co-owners, managers and billing managers of the organization that owns the lake or holds an owner or curator grant on it. Each recipient gets a separate message, a notice goes to at most 20 recipients, and a spend-switch or rate-limit notice repeats at most once an hour per lake. A lake also triggers one email when its spend crosses 80% of **Embedding Budget Per Lake (USD)**. A platform-owned lake's notices go to platform admins instead.
 
 ## Provider limits
 

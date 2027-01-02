@@ -120,6 +120,15 @@ export type SafeUser = z.infer<typeof safeUserResponseSchema>;
 export const safeUsersResponseSchema = z.array(safeUserResponseSchema);
 
 /**
+ * The org roster: a safe user plus the custom role they hold, by name, so every member can read it. Who holds
+ * a custom role is otherwise withheld from plain members (ORGANIZATION_CUSTOM_ROLE_DETAIL_FIELDS).
+ */
+export const organizationRosterResponseSchema = z.array(
+  safeUserResponseSchema.extend({ customRole: z.object({ id: z.string(), name: z.string() }).nullable() })
+);
+export type OrganizationRosterUser = z.infer<typeof organizationRosterResponseSchema>[number];
+
+/**
  * Mirrors `toPublicProfile()` (pages/api/users/[id]/index.ts): identity is visible
  * to authenticated users; workspace colleagues also see profile and presence details.
  * Deliberately excludes email, isAdmin, financial data, tokens, security questions, and admin notes.

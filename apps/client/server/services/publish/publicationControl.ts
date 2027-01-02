@@ -4,6 +4,7 @@ import {
   isFullAdmin,
   organizationMemberRole,
   type OfficialPublishingSubject,
+  type OrgCustomRoleSubject,
   type OrgRoleSubject,
   type PublishedAs,
   type PublishScopeTier,
@@ -31,8 +32,10 @@ const OBJECT_ID = /^[a-f\d]{24}$/i;
 interface OrgRosterLean {
   userId?: unknown;
   users?: Array<{ userId?: unknown }> | null;
+  coOwnerUserIds?: unknown[] | null;
   adminUserIds?: unknown[] | null;
   billingManagerUserIds?: unknown[] | null;
+  customRoles?: Array<Omit<OrgCustomRoleSubject, 'memberUserIds'> & { memberUserIds?: unknown[] | null }> | null;
   publisherUserIds?: unknown[] | null;
   officialPublishing?: { enabled?: boolean | null } | null;
   personal?: boolean | null;
@@ -40,15 +43,22 @@ interface OrgRosterLean {
 }
 
 const ROSTER_FIELDS =
-  'userId users.userId adminUserIds billingManagerUserIds publisherUserIds officialPublishing personal deletedAt';
+  'userId users.userId coOwnerUserIds adminUserIds billingManagerUserIds customRoles publisherUserIds officialPublishing personal deletedAt';
 
 type OrgRoster = OrgRoleSubject & OfficialPublishingSubject;
 
 const toOrgRoster = (org: OrgRosterLean): OrgRoster => ({
   userId: String(org.userId ?? ''),
   users: (org.users ?? []).map(member => ({ userId: String(member.userId ?? '') })),
+  coOwnerUserIds: (org.coOwnerUserIds ?? []).map(String),
   adminUserIds: (org.adminUserIds ?? []).map(String),
   billingManagerUserIds: (org.billingManagerUserIds ?? []).map(String),
+  customRoles: (org.customRoles ?? []).map(role => ({
+    id: role.id,
+    name: role.name,
+    permissions: role.permissions,
+    memberUserIds: (role.memberUserIds ?? []).map(String),
+  })),
   publisherUserIds: (org.publisherUserIds ?? []).map(String),
   officialPublishing: org.officialPublishing,
   personal: org.personal,

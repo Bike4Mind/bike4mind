@@ -10,6 +10,7 @@ import {
   OrganizationEvents,
   orgHoldsMemberRow,
   organizationMemberRole,
+  orgCustomRoleOf,
 } from '@bike4mind/common';
 import {
   dataLakeAccessGrantRepository,
@@ -36,6 +37,7 @@ import { refreshSeatEntitlements } from '@server/organizations/refreshSeatEntitl
 import { rescopeUserSubscriptions } from '@server/websocket/rescopeUserSubscriptions';
 
 const ROLE_LABELS: Record<(typeof ASSIGNABLE_ORG_ROLES)[number], string> = {
+  coOwner: 'co-owner',
   manager: 'manager',
   billingManager: 'billing manager',
   member: 'member',
@@ -59,7 +61,7 @@ const loadMembership = async (organizationId: string, userId: string) => {
   return { organization, role };
 };
 
-/** Removes a member, or changes their role (manager, billing manager, member), from the admin user profile. */
+/** Removes a member, or changes their role (co-owner, manager, billing manager, member), from the admin user profile. */
 const handler = adminApi({
   auth: 'jwtOnly',
   adminPermissions: { DELETE: 'orgs:manage', PATCH: 'orgs:manage' },
@@ -110,7 +112,7 @@ const handler = adminApi({
         reason,
         details: {
           organizationName: organization.name,
-          role,
+          role: orgCustomRoleOf(organization, userId)?.name ?? role,
           revokedOrgBilledKeys: revokedOrgBilledApiKeyIds.length,
           transferredPages: transferredPageCount,
         },
@@ -135,7 +137,7 @@ const handler = adminApi({
   .patch(async (req, res) => {
     const { organizationId, userId } = readParams(req);
     const parsed = RoleSchema.safeParse(req.body);
-    if (!parsed.success) throw new BadRequestError('Role must be manager, billingManager or member');
+    if (!parsed.success) throw new BadRequestError('Role must be coOwner, manager, billingManager or member');
     const { role: next } = parsed.data;
     const reason = parseAdminActionReason((req.body as { reason?: unknown }).reason);
 
@@ -157,7 +159,7 @@ const handler = adminApi({
         organizationId,
         summary: `changed organization role in ${organization.name} to ${next}`,
         reason,
-        changes: [{ field: 'role', before: role, after: next }],
+        changes: [{ field: 'role', before: orgCustomRoleOf(organization, userId)?.name ?? role, after: next }],
         details: { organizationName: organization.name },
       });
     });

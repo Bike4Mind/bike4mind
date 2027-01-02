@@ -200,6 +200,27 @@ describe('organizationService - leave', () => {
     expect(result).toEqual(expect.objectContaining({ adminUserIds: ['other-admin'] }));
   });
 
+  it('drops the departing user from their custom role', async () => {
+    const role = { id: 'r1', name: 'Auditor', description: '', permissions: ['viewAudit' as const] };
+    mockAdapters.db.organizations.shareable.findAccessibleById.mockResolvedValue(
+      freshOrg({ customRoles: [{ ...role, memberUserIds: ['user1', 'other'] }] })
+    );
+
+    const result = await leave(mockMemberUser as IUserDocument, { id: 'org1' }, mockAdapters);
+
+    expect(result.customRoles).toEqual([{ ...role, memberUserIds: ['other'] }]);
+  });
+
+  it('drops the departing user from the org coOwnerUserIds', async () => {
+    mockAdapters.db.organizations.shareable.findAccessibleById.mockResolvedValue(
+      freshOrg({ coOwnerUserIds: ['user1', 'other-co-owner'] })
+    );
+
+    const result = await leave(mockMemberUser as IUserDocument, { id: 'org1' }, mockAdapters);
+
+    expect(result.coOwnerUserIds).toEqual(['other-co-owner']);
+  });
+
   it('drops the departing user from the org billingManagerUserIds', async () => {
     mockAdapters.db.organizations.shareable.findAccessibleById.mockResolvedValue(
       freshOrg({ billingManagerUserIds: ['user1', 'other-biller'] })

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   filterMembers,
   getMemberRole,
+  memberRoleName,
   paginate,
   rosterGridColumns,
   RosterFilters,
@@ -23,18 +24,57 @@ const allFilters: RosterFilters = { search: '', role: 'all' };
 const ids = (members: RosterMember[]) => members.map(m => m.id);
 
 describe('getMemberRole', () => {
-  const org = { userId: 'owner', adminUserIds: ['mgr'] };
+  const org = {
+    userId: 'owner',
+    coOwnerUserIds: ['co'],
+    adminUserIds: ['mgr', 'former'],
+    billingManagerUserIds: ['bill'],
+    users: ['co', 'mgr', 'bill', 'a'].map(userId => ({ userId })),
+  };
 
   it.each([
     ['owner', 'owner'],
+    ['co', 'coOwner'],
     ['mgr', 'manager'],
+    ['bill', 'billingManager'],
+    ['former', 'member'],
     ['a', 'member'],
   ])('maps %s to %s', (userId, expected) => {
-    expect(getMemberRole(org, userId)).toBe(expected);
+    expect(getMemberRole(org, userId)).toEqual({ role: expected, customRole: null });
   });
 
   it('treats a missing manager list as no managers', () => {
-    expect(getMemberRole({ userId: 'owner', adminUserIds: undefined }, 'mgr')).toBe('member');
+    expect(getMemberRole({ userId: 'owner', adminUserIds: undefined }, 'mgr').role).toBe('member');
+  });
+
+  describe('custom roles', () => {
+    const auditor = { id: 'r1', name: 'Auditor' };
+    const custom = {
+      userId: 'owner',
+      adminUserIds: ['mgr'],
+      users: [{ userId: 'mgr' }, { userId: 'aud' }, { userId: 'plain' }],
+      customRoles: [{ ...auditor, permissions: ['viewAudit' as const], memberUserIds: ['aud', 'gone'] }],
+    };
+
+    it('names the custom role a member holds', () => {
+      expect(getMemberRole(custom, 'aud')).toEqual({ role: 'custom', customRole: auditor });
+      expect(getMemberRole(custom, 'plain').role).toBe('member');
+      expect(getMemberRole(custom, 'gone').role).toBe('member');
+    });
+
+    it('takes the roster name when the organization withholds the holders', () => {
+      expect(getMemberRole(custom, 'plain', auditor)).toEqual({ role: 'custom', customRole: auditor });
+    });
+
+    it('keeps a built-in role over a roster name', () => {
+      expect(getMemberRole(custom, 'mgr', auditor)).toEqual({ role: 'manager', customRole: null });
+    });
+
+    it('labels a custom role by its name and a built-in through the label', () => {
+      const label = (role: string) => `t:${role}`;
+      expect(memberRoleName({ role: 'custom', customRole: auditor }, label)).toBe('Auditor');
+      expect(memberRoleName({ role: 'manager', customRole: null }, label)).toBe('t:manager');
+    });
   });
 });
 
@@ -65,6 +105,15 @@ describe('filterMembers', () => {
     expect(ids(filterMembers(members, { ...allFilters, role: 'manager' }))).toEqual(['cy']);
   });
 
+  it('filters by one custom role', () => {
+    const withCustom = [
+      ...members,
+      row({ id: 'aud', role: 'custom', customRole: { id: 'r1', name: 'Auditor' } }),
+      row({ id: 'ops', role: 'custom', customRole: { id: 'r2', name: 'Ops' } }),
+    ];
+    expect(ids(filterMembers(withCustom, { ...allFilters, role: 'r1' }))).toEqual(['aud']);
+  });
+
   it('combines every filter', () => {
     expect(filterMembers(members, { search: 'ada', role: 'manager' })).toEqual([]);
     expect(ids(filterMembers(members, { search: 'ada', role: 'member' }))).toEqual(['ada']);
@@ -88,6 +137,16 @@ describe('sortMembers', () => {
   it('sorts by name both ways', () => {
     expect(ids(sortMembers(members, 'name', 'asc'))).toEqual(['a', 'b', 'c', 'd', 'e']);
     expect(ids(sortMembers(members, 'name', 'desc'))).toEqual(['e', 'd', 'c', 'b', 'a']);
+  });
+
+  it('ranks custom roles, by name, between the built-in roles and members', () => {
+    const mixed = [
+      row({ id: 'm', name: 'Ann', role: 'member' }),
+      row({ id: 'z', name: 'Bea', role: 'custom', customRole: { id: 'r2', name: 'Zone lead' } }),
+      row({ id: 'a', name: 'Cal', role: 'custom', customRole: { id: 'r1', name: 'Auditor' } }),
+      row({ id: 'b', name: 'Dee', role: 'billingManager' }),
+    ];
+    expect(ids(sortMembers(mixed, 'role', 'asc'))).toEqual(['b', 'a', 'z', 'm']);
   });
 
   it('sorts by role rank both ways, ties by name A-Z', () => {

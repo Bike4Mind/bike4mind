@@ -1,6 +1,6 @@
 import type { IOrganizationDocument } from '../types/entities/OrganizationTypes';
-import { canAdministerOrganization, canViewOrgMemberCredits } from '../constants/organization';
-import { orgMemberHasPermission } from '../constants/orgRoles';
+import { canAdministerOrganization, canViewOrgMemberCredits, canViewOrgRoleDetails } from '../constants/organization';
+import { orgCustomRoleOf, orgMemberHasPermission } from '../constants/orgRoles';
 import { Permission } from '../types/entities/ShareableDocumentTypes';
 
 /**
@@ -13,7 +13,7 @@ import { Permission } from '../types/entities/ShareableDocumentTypes';
  *
  * Shape by viewer:
  * - Everyone loses ORGANIZATION_SECRET_FIELDS.
- * - Owners, current managers (`canAdministerOrganization`) and site admins get every other field,
+ * - Whoever holds `manageMembers` (`canAdministerOrganization`) and site admins get every other field,
  *   minus what the two rules below withhold.
  * - A member whose `users[]` row holds `update` may edit the team profile (canEditOrgProfile in
  *   the client's orgTabAccess.ts), so they also get the settings fields.
@@ -22,13 +22,18 @@ import { Permission } from '../types/entities/ShareableDocumentTypes';
  * - `billingContact` goes only to a viewer whose role holds `manageBilling`, or a site admin.
  * - `budgetAlerts` and colleagues' credit fields go only to viewers `canViewOrgMemberCredits`
  *   admits (managePolicies or viewUsage, or a site admin); everyone keeps their own row's.
+ * - Everyone on the team reads the custom roles' names (the Members tab shows them); their descriptions,
+ *   permissions and holders go only to viewers `canViewOrgRoleDetails` admits (manageMembers or
+ *   manageRoles, or a site admin). A holder also gets their own role's permissions and their own entry
+ *   on it, which the client's permission checks read.
  * - Colleagues' contact fields go only to the owner, current managers and site admins: a plain
  *   member sees colleagues' names, not their emails.
  *
  * The websocket data-subscribe projection (apps/client/server/websocket/dataSubscribeFieldLimits.ts)
- * excludes ORGANIZATION_ADMINISTRATOR_ONLY_FIELDS, ORGANIZATION_MEMBER_CREDIT_FIELDS and
- * ORGANIZATION_MEMBER_CONTACT_FIELDS for every subscriber who is not the owner, a manager or a site
- * admin; keep the lists and that projection in sync.
+ * applies the same rules per group: canAdministerOrganization for ORGANIZATION_ADMINISTRATOR_ONLY_FIELDS
+ * and ORGANIZATION_MEMBER_CONTACT_FIELDS, canViewOrgMemberCredits for `budgetAlerts` and
+ * ORGANIZATION_MEMBER_CREDIT_FIELDS, canViewOrgRoleDetails for ORGANIZATION_CUSTOM_ROLE_DETAIL_FIELDS;
+ * keep the lists and that projection in sync.
  *
  * Callers pass a hydrated Mongoose doc (normalized via toJSON here) or a plain object.
  */
@@ -54,11 +59,18 @@ export const ORGANIZATION_MEMBER_CREDIT_FIELDS = [
  */
 export const ORGANIZATION_MEMBER_CONTACT_FIELDS = ['userDetails.email'] as const;
 
+/** Custom-role paths withheld from everyone `canViewOrgRoleDetails` refuses, who see `id` and `name` only. */
+export const ORGANIZATION_CUSTOM_ROLE_DETAIL_FIELDS = [
+  'customRoles.description',
+  'customRoles.permissions',
+  'customRoles.memberUserIds',
+] as const;
+
 type OrganizationField = keyof IOrganizationDocument;
 
 /**
  * What a plain member receives. The client computes role and membership checks from `userId`,
- * `adminUserIds`, `billingManagerUserIds` and `users`, so those stay; the rest backs the Overview,
+ * the role lists and `users`, so those stay; the rest backs the Overview,
  * Members tab, account switcher, the member's own budget notice and the model-catalog refresh in
  * OrgModelCatalogSync.
  */
@@ -73,8 +85,10 @@ export const ORGANIZATION_MEMBER_VISIBLE_FIELDS = [
   'logoFileId',
   'userId',
   'users',
+  'coOwnerUserIds',
   'adminUserIds',
   'billingManagerUserIds',
+  'customRoles',
   'slug',
   'officialPublishing',
   'publisherUserIds',
@@ -171,8 +185,10 @@ export function toSafeOrganization(org: OrgLike, viewer: OrgViewer): Record<stri
     plain.userId != null
       ? {
           userId: plain.userId,
+          coOwnerUserIds: plain.coOwnerUserIds,
           adminUserIds: plain.adminUserIds,
           billingManagerUserIds: plain.billingManagerUserIds,
+          customRoles: plain.customRoles,
           users: plain.users,
         }
       : null;
@@ -218,6 +234,15 @@ export function toSafeOrganization(org: OrgLike, viewer: OrgViewer): Record<stri
       }
       return row;
     });
+  }
+
+  const canViewRoleDetails = isSiteAdmin || (actor !== null && roles !== null && canViewOrgRoleDetails(actor, roles));
+  if (!canViewRoleDetails && plain.customRoles) {
+    const ownRoleId = actor && roles ? orgCustomRoleOf(roles, actor.id)?.id : undefined;
+    // Rebuilt from an allowlist, so a field added to custom roles later is withheld until listed here.
+    o.customRoles = plain.customRoles.map(({ id, name, permissions }) =>
+      actor && id === ownRoleId ? { id, name, permissions, memberUserIds: [actor.id] } : { id, name }
+    );
   }
 
   return o;

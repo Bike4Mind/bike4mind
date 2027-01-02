@@ -61,8 +61,8 @@ describe('/api/organizations/[id]/members/[userId]/role', () => {
     vi.clearAllMocks();
     setOrganizationMemberRole.mockResolvedValue({
       organization: { id: 'org1', name: 'Acme', userId: 'owner1', stripeCustomerId: 'cus_secret' },
-      previousRole: 'member',
-      role: 'billingManager',
+      previousRole: { ref: 'member', name: 'member' },
+      role: { ref: 'billingManager', name: 'billingManager' },
       changed: true,
     });
   });
@@ -94,7 +94,7 @@ describe('/api/organizations/[id]/members/[userId]/role', () => {
     expect(res._getJSONData()).not.toHaveProperty('stripeCustomerId');
   });
 
-  it.each([[{ role: 'owner' }], [{ role: 'admin' }], [{}]])('refuses body %j before the service', async body => {
+  it.each([[{ role: '' }], [{ role: { $ne: null } }], [{}]])('refuses body %j before the service', async body => {
     const { run } = call(body);
     await expect(Promise.resolve(run())).rejects.toBeInstanceOf(BadRequestError);
 
@@ -102,11 +102,25 @@ describe('/api/organizations/[id]/members/[userId]/role', () => {
     expect(recordAdminActionFromRequest).not.toHaveBeenCalled();
   });
 
+  it('accepts a custom role id and audits the role names', async () => {
+    setOrganizationMemberRole.mockResolvedValueOnce({
+      organization: { id: 'org1', name: 'Acme', userId: 'owner1' },
+      previousRole: { ref: 'manager', name: 'manager' },
+      role: { ref: 'role-1', name: 'Auditor' },
+      changed: true,
+    });
+    await call({ role: 'role-1' }).run();
+    expect(setOrganizationMemberRole.mock.calls[0][1]).toMatchObject({ role: 'role-1' });
+    expect(recordAdminActionFromRequest.mock.calls[0][1]).toMatchObject({
+      changes: [{ field: 'role', before: 'manager', after: 'Auditor' }],
+    });
+  });
+
   it('does not audit a request that changed nothing', async () => {
     setOrganizationMemberRole.mockResolvedValueOnce({
       organization: { id: 'org1', name: 'Acme', userId: 'owner1' },
-      previousRole: 'manager',
-      role: 'manager',
+      previousRole: { ref: 'manager', name: 'manager' },
+      role: { ref: 'manager', name: 'manager' },
       changed: false,
     });
     const { res, run } = call({ role: 'manager' });
@@ -122,8 +136,8 @@ describe('/api/organizations/[id]/members/[userId]/role', () => {
       depthAtWrite.push(transaction.depth);
       return {
         organization: { id: 'org1', name: 'Acme', userId: 'owner1' },
-        previousRole: 'member',
-        role: 'manager',
+        previousRole: { ref: 'member', name: 'member' },
+        role: { ref: 'manager', name: 'manager' },
         changed: true,
       };
     });

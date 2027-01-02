@@ -469,8 +469,8 @@ describe('plan from live subscriptions', () => {
     await seedSubscription('User', compedPayer);
     await idOf('legacyPaid', { level: 'PaidUser' });
 
-    const [seatOwner, seatMember, seatManager, noAccess] = await Promise.all(
-      ['seatOwner', 'seatMember', 'seatManager', 'noAccess'].map(name => idOf(name))
+    const [seatOwner, seatMember, seatCoOwner, seatManager, noAccess] = await Promise.all(
+      ['seatOwner', 'seatMember', 'seatCoOwner', 'seatManager', 'noAccess'].map(name => idOf(name))
     );
     const team = await Organization.create({
       name: 'Team',
@@ -479,6 +479,7 @@ describe('plan from live subscriptions', () => {
         { userId: seatMember, permissions: [Permission.read] },
         { userId: noAccess, permissions: [] },
       ],
+      coOwnerUserIds: [seatCoOwner],
       adminUserIds: [seatManager],
     });
     await seedSubscription('Organization', String(team._id));
@@ -511,6 +512,7 @@ describe('plan from live subscriptions', () => {
       dunning: 'paid',
       seatOwner: 'paid',
       seatMember: 'paid',
+      seatCoOwner: 'paid',
       seatManager: 'paid',
       compedPayer: 'paid',
       comped: 'comped',
@@ -530,6 +532,7 @@ describe('plan from live subscriptions', () => {
       'compedPayer',
       'dunning',
       'payer',
+      'seatCoOwner',
       'seatManager',
       'seatMember',
       'seatOwner',
@@ -552,7 +555,7 @@ describe('plan from live subscriptions', () => {
 
     const list = await listAdminUsers({ ...params, limit: 100 }, viewer, { logError }, NOW);
 
-    expect(list.totalUsers).toBe(14);
+    expect(list.totalUsers).toBe(15);
     expect(new Set(list.users.map(user => user.plan))).toEqual(new Set([null]));
     expect(logError).toHaveBeenCalledWith('Users list plan lookup failed', expect.any(Error));
   });
@@ -575,11 +578,11 @@ describe('plan from live subscriptions', () => {
   });
 
   it('refuses the Plan filter with 422 past its cap on subscriptions or plan holders', async () => {
-    // The seed holds 7 live plan subscriptions reaching 9 plan holders, the comped team's unseeded owner included.
+    // The seed holds 7 live plan subscriptions reaching 10 plan holders, the comped team's unseeded owner included.
     await expect(planUserIds(NOW, 10_000, 6)).rejects.toMatchObject({ statusCode: 422 });
-    await expect(planUserIds(NOW, 10_000, 8)).rejects.toMatchObject({ statusCode: 422 });
-    const ids = await planUserIds(NOW, 10_000, 9);
-    expect([ids.paid.length, ids.comped.length]).toEqual([6, 3]);
+    await expect(planUserIds(NOW, 10_000, 9)).rejects.toMatchObject({ statusCode: 422 });
+    const ids = await planUserIds(NOW, 10_000, 10);
+    expect([ids.paid.length, ids.comped.length]).toEqual([7, 3]);
   });
 });
 

@@ -1,8 +1,9 @@
-// PUT /api/organizations/:id/members/:userId/role - give this member a role ({ role }: manager,
-// billingManager or member). Who may assign what is canAssignOrgRole, enforced by
-// organizationService.setOrganizationMemberRole. Owner moves only through transfer-ownership.
+// PUT /api/organizations/:id/members/:userId/role - give this member a role ({ role }: coOwner,
+// manager, billingManager, member, or a custom role's id), or step down yourself. Who may assign what
+// is canAssignOrgRole, enforced by organizationService.setOrganizationMemberRole. Owner moves only
+// through transfer-ownership.
 
-import { ASSIGNABLE_ORG_ROLES, orgViewerOf, toSafeOrganization } from '@bike4mind/common';
+import { orgViewerOf, toSafeOrganization } from '@bike4mind/common';
 import { organizationService } from '@bike4mind/services';
 import { organizationRepository } from '@bike4mind/database/infra';
 import { withTransaction } from '@bike4mind/database';
@@ -12,7 +13,7 @@ import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/admi
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
 
-const bodySchema = z.object({ role: z.enum(ASSIGNABLE_ORG_ROLES) });
+const bodySchema = z.object({ role: z.string().min(1).max(64) });
 
 const setRole = asyncHandler<{}, unknown, unknown, { id?: string; userId?: string }>(async (req, res) => {
   const { id: organizationId, userId } = req.query;
@@ -20,7 +21,7 @@ const setRole = asyncHandler<{}, unknown, unknown, { id?: string; userId?: strin
     throw new BadRequestError('Invalid organization or member id');
   }
   const body = bodySchema.safeParse(req.body);
-  if (!body.success) throw new BadRequestError('Role must be manager, billingManager or member');
+  if (!body.success) throw new BadRequestError('Role must be a role of this organization');
 
   // The audit write is strict, so it joins the transaction: a failed audit rolls the change back. The
   // transaction also retries on a concurrent write to the org, so `canAssignOrgRole` and the audit's
@@ -37,8 +38,8 @@ const setRole = asyncHandler<{}, unknown, unknown, { id?: string; userId?: strin
         action: 'org.member.role_changed',
         actorScope: 'organization',
         target: { kind: 'organization', id: organizationId, displayName: result.organization.name },
-        summary: `changed a member's organization role to ${result.role}`,
-        changes: [{ field: 'role', before: result.previousRole, after: result.role }],
+        summary: `changed a member's organization role to ${result.role.name}`,
+        changes: [{ field: 'role', before: result.previousRole.name, after: result.role.name }],
         details: { memberUserId: userId, organizationName: result.organization.name },
       });
     }

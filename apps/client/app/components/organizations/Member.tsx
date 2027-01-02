@@ -2,12 +2,12 @@ import {
   canAdministerOrganization,
   canRevokeOrgMember,
   canManageMemberCreditBudgets,
+  canViewOrgRoleDetails,
   hasOrgPermission,
   InviteType,
   IOrganizationDocument,
   isOrgMember,
-  isOrgOwnerOrPlatformAdmin,
-  organizationMemberRole,
+  orgMemberHasPermission,
   ORG_INVITE_ROLES,
   OrgInviteRole,
 } from '@bike4mind/common';
@@ -67,7 +67,7 @@ const OrganizationMembersView: FC<OrganizationMembersProps> = ({ organization })
   const navigate = useNavigate();
 
   const hasAvailableSeats = maxSeats === 0 || availableSeats > 0;
-  // Seats are bought on the Billing tab, which only the owner can open (orgTabAccess.canViewOrgBilling).
+  // Seats are bought on the Billing tab (orgTabAccess.canViewOrgBilling).
   const canAddSeats = canViewOrgBilling(currentUser, organization);
 
   // For the add members modal
@@ -87,8 +87,8 @@ const OrganizationMembersView: FC<OrganizationMembersProps> = ({ organization })
 
   const [role, setRole] = useState<OrgInviteRole>('viewer');
   const [bulkInviteOpen, setBulkInviteOpen] = useState(false);
-  // Mirrors the server gate in sharingService.createInvite: only the owner tier may invite an admin.
-  const canGrantAdmin = !!currentUser && isOrgOwnerOrPlatformAdmin(currentUser, organization);
+  // Mirrors the server gate in sharingService.createInvite.
+  const canGrantAdmin = !!currentUser && hasOrgPermission(currentUser, organization, 'manageRoles');
 
   // Results are reported once per batch by sendInvites, so the hook's per-request toasts are muted.
   const shareDocument = useShareDocument({ onSuccess: () => {}, onError: () => {} });
@@ -128,13 +128,15 @@ const OrganizationMembersView: FC<OrganizationMembersProps> = ({ organization })
 
   const members = useMemo((): OrganizationRosterRow[] => {
     const showUsage = !!currentUser && canManageMemberCreditBudgets(currentUser, organization);
+    // Without the details, the organization does not say who holds a custom role, so the roster does.
+    const seesRoleHolders = !!currentUser && canViewOrgRoleDetails(currentUser, organization);
     const accepted = (users ?? []).map(u => {
       const permissions = organization.users.find(m => m.userId === u.id)?.permissions || [];
       return {
         ...u,
         status: 'accepted' as const,
         permissions,
-        role: getMemberRole(organization, u.id),
+        ...getMemberRole(organization, u.id, seesRoleHolders ? null : u.customRole),
         creditUsage: showUsage ? getMemberCreditUsage(organization, u.id) : null,
       };
     });
@@ -142,8 +144,7 @@ const OrganizationMembersView: FC<OrganizationMembersProps> = ({ organization })
     return accepted;
   }, [users, organization, currentUser]);
 
-  // Each roster control mirrors the server predicate behind its own endpoint; only the owner may
-  // revoke a manager.
+  // Each roster control mirrors the server predicate behind its own endpoint.
   // Invites (create + cancel) gate on isOrgMember, then manageMembers, in sharingService;
   // an appointed admin whose users[] row lacks read/write fails the first check.
   const canInviteMembers =
@@ -161,11 +162,11 @@ const OrganizationMembersView: FC<OrganizationMembersProps> = ({ organization })
   const canManageCreditBudgets = !!currentUser && canManageMemberCreditBudgets(currentUser, organization);
 
   // Alerts live on this tab rather than Settings because an appointed manager with only a read
-  // row cannot open Settings. Prefs mirror the my-notification-prefs route: the Owner or Manager
-  // role only (a role, not a permission), never a platform admin, never a personal org.
+  // row cannot open Settings. Prefs mirror the my-notification-prefs route: `managePolicies`
+  // from the viewer's own role, never a platform admin, never a personal org.
   const canManageBudgetAlerts = canManageCreditBudgets && !organization.personal;
-  const viewerRole = currentUser ? organizationMemberRole(organization, currentUser.id) : null;
-  const isOrgAlertRecipient = !organization.personal && (viewerRole === 'owner' || viewerRole === 'manager');
+  const isOrgAlertRecipient =
+    !!currentUser && !organization.personal && orgMemberHasPermission(organization, currentUser.id, 'managePolicies');
 
   // Mirrors OrganizationMfaPolicy's own gate, so the policies heading never shows over nothing.
   const canManageMfa =
@@ -389,7 +390,7 @@ const OrganizationMembersView: FC<OrganizationMembersProps> = ({ organization })
             )}
           </Stack>
         )}
-        {canInviteMembers && <InviteLinksPanel organizationId={organization.id} isOwnerTier={canGrantAdmin} />}
+        {canInviteMembers && <InviteLinksPanel organizationId={organization.id} canGrantAdmin={canGrantAdmin} />}
         <PendingInvitationsTable
           organizationId={organization.id}
           invites={pendingInvites}

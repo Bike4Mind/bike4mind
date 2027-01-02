@@ -20,7 +20,7 @@ import {
   legacyOrganizationExportKey,
   organizationExportQuery,
   organizationExportStatus,
-  requireOrganizationExportOwner,
+  requireOrganizationExportAccess,
 } from './organizationDataExport';
 const organizationId = 'a'.repeat(24);
 const exportJobId = '7d0c1f5e-9a7b-4c1e-8f0a-2b3c4d5e6f70';
@@ -73,17 +73,25 @@ describe('organization export authorization and expiry', () => {
   });
 
   it('admits only the current owner, not managers, members, platform admins or impersonators', async () => {
-    await expect(requireOrganizationExportOwner({ id: 'owner' }, organizationId)).resolves.toBeTruthy();
+    await expect(requireOrganizationExportAccess({ id: 'owner' }, organizationId)).resolves.toBeTruthy();
     for (const id of ['manager', 'member', 'platform', 'outsider']) {
-      await expect(requireOrganizationExportOwner({ id }, organizationId)).rejects.toMatchObject({ statusCode: 403 });
+      await expect(requireOrganizationExportAccess({ id }, organizationId)).rejects.toMatchObject({ statusCode: 403 });
     }
     await expect(
-      requireOrganizationExportOwner({ id: 'owner', impersonatedBy: 'admin' }, organizationId)
+      requireOrganizationExportAccess({ id: 'owner', impersonatedBy: 'admin' }, organizationId)
     ).rejects.toMatchObject({ statusCode: 403 });
     h.org.mockResolvedValue({ userId: 'successor' });
-    await expect(requireOrganizationExportOwner({ id: 'owner' }, organizationId)).rejects.toMatchObject({
+    await expect(requireOrganizationExportAccess({ id: 'owner' }, organizationId)).rejects.toMatchObject({
       statusCode: 403,
     });
+  });
+
+  it('admits a current co-owner, but not one who has left or is impersonated', async () => {
+    h.org.mockResolvedValue({ userId: 'owner', coOwnerUserIds: ['co', 'former'], users: [{ userId: 'co' }] });
+    await expect(requireOrganizationExportAccess({ id: 'co' }, organizationId)).resolves.toBeTruthy();
+    for (const user of [{ id: 'former' }, { id: 'co', impersonatedBy: 'admin' }]) {
+      await expect(requireOrganizationExportAccess(user, organizationId)).rejects.toMatchObject({ statusCode: 403 });
+    }
   });
 
   it('scopes request lookup and storage to organization, requester and job', async () => {

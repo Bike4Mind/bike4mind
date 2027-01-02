@@ -230,6 +230,8 @@ describe('organization metadata export worker', () => {
         body: expect.stringContaining(`/organizations/${payload.id}?tab=settings`),
       })
     );
+    // The requester can be a co-owner or hold a role with exportData.
+    expect(h.email.mock.calls[0][0].body).toContain('Sign in with the account that requested it.');
   });
 
   it('does not rebuild an existing export or resurrect an expired job', async () => {

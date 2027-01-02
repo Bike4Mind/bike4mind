@@ -7,7 +7,7 @@ import {
   IUserRepository,
   WithId,
 } from '@bike4mind/common';
-import { BadRequestError, ForbiddenError, secureParameters } from '@bike4mind/common';
+import { BadRequestError, ForbiddenError, listedOrgRoleHolderIds, secureParameters } from '@bike4mind/common';
 import { z } from 'zod';
 import {
   lapseDissolvedOrganizationLakeAccess,
@@ -124,7 +124,7 @@ export async function deleteOrganization(
   // org. Same lapse-and-hand-off as a single departure (purgeOrgMembership.ts), for everyone at once.
   const memberUserIds = [
     ...(organization.users ?? []).map(member => String(member.userId)),
-    ...(organization.adminUserIds ?? []).map(String),
+    ...listedOrgRoleHolderIds(organization).map(String),
   ];
   await lapseDissolvedOrganizationLakeAccess(
     memberUserIds,

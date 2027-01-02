@@ -1,6 +1,6 @@
 import {
   isOrgMember,
-  isOrgOwnerOrPlatformAdmin,
+  hasOrgPermission,
   roleForPermissions,
   type Permission,
   type IInviteDocument,
@@ -25,14 +25,14 @@ export interface OrgInviteLinkView {
 }
 
 /**
- * A link anyone holding it can redeem, up to the link's join cap, so above Viewer it stays with the
- * owner tier: a manager may mint or re-copy only a Viewer link.
+ * A link anyone holding it can redeem, up to the link's join cap, so above Viewer it takes
+ * `manageRoles`: a manager may mint or re-copy only a Viewer link.
  */
 export const canHandOutOrgInviteLink = (
   viewer: IUserDocument,
   organization: IOrganizationDocument,
   permissions: readonly Permission[]
-): boolean => roleForPermissions(permissions) === 'viewer' || isOrgOwnerOrPlatformAdmin(viewer, organization);
+): boolean => roleForPermissions(permissions) === 'viewer' || hasOrgPermission(viewer, organization, 'manageRoles');
 
 // Managers re-copy a live link from this list, so unlike the document invite list it carries the
 // token-bearing URL; the route is manager-gated for that reason. Only a caller who could have minted

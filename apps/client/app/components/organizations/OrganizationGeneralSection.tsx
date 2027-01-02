@@ -12,7 +12,7 @@ import {
   Typography,
 } from '@mui/joy';
 import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined';
-import { IOrganizationDocument, isAllowedImageMimeType, WithId } from '@bike4mind/common';
+import { hasOrgPermission, IOrganizationDocument, isAllowedImageMimeType, WithId } from '@bike4mind/common';
 import Compressor from 'compressorjs';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -57,8 +57,7 @@ const OrganizationGeneralSection: FC<{ organization: WithId<IOrganizationDocumen
   const logoInputRef = useRef<HTMLInputElement | null>(null);
 
   const canEditLogo = hasOrgUpdateAccess(currentUser, organization);
-  const canEditBillingContact =
-    !!currentUser && (currentUser.isAdmin === true || currentUser.id === organization.userId);
+  const canEditBillingContact = !!currentUser && hasOrgPermission(currentUser, organization, 'manageBilling');
 
   const savedName = organization.name ?? '';
   const savedDescription = organization.description ?? '';
@@ -225,7 +224,7 @@ const OrganizationGeneralSection: FC<{ organization: WithId<IOrganizationDocumen
             <FormHelperText>
               {changes.billingContact !== undefined && billingContactError
                 ? billingContactError
-                : 'The email address for invoices and payment notices. Only the owner sees and edits it.'}
+                : 'The email address for invoices and payment notices. Only people who manage billing see it.'}
             </FormHelperText>
           </FormControl>
         )}

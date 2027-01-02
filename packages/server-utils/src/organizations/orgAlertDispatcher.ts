@@ -1,6 +1,7 @@
 import {
   InboxType,
   orgAlertPeriodKey,
+  orgMemberIdsWithPermission,
   resolveOrgAlertOptIn,
   type OrgAlertKind,
   type OrgAlertRecipientRole,
@@ -58,7 +59,7 @@ interface Recipient {
 }
 
 /**
- * Send one org alert to the owner and opted-in current managers, at most once per
+ * Send one org alert to the owner and opted-in `managePolicies` holders, at most once per
  * (org, kind, scope, period). Never throws: a failed send must not fail the debit, roster change
  * or webhook that raised it. The claim is released only when no delivery attempt succeeded, so a
  * later event can retry; a claim with nobody to notify is kept.
@@ -80,14 +81,10 @@ export async function dispatchOrgAlert(input: DispatchOrgAlertInput): Promise<Di
     if (!claim.claimed) return none;
     claimId = claim.id;
 
-    const memberIds = new Set((org.users ?? []).map(member => member.userId));
-    // Same "current admin" rule as isOrgOwnerOrCurrentAdmin: an appointment without a member row confers nothing.
-    const candidates: Recipient[] = [
-      { userId: org.userId, role: 'owner' },
-      ...[...new Set(org.adminUserIds ?? [])]
-        .filter(id => id !== org.userId && memberIds.has(id))
-        .map(userId => ({ userId, role: 'manager' as const })),
-    ];
+    const candidates = orgMemberIdsWithPermission(org, 'managePolicies').map((userId): Recipient => ({
+      userId,
+      role: userId === org.userId ? 'owner' : 'manager',
+    }));
     const prefs = await orgAdminNotificationPrefRepository.getForOrg(org.id);
     const prefByUser = new Map(prefs.map(row => [row.userId, row]));
     const excluded = new Set(input.excludeRecipientUserIds ?? []);

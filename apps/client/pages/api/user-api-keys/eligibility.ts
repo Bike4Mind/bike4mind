@@ -30,7 +30,7 @@ export type ApiKeyEligibilityResponse = {
 
 /** Ids of the orgs the user administers whose org-billed keys the access switch refuses. */
 async function orgsRefusedBySwitch(user: ApiKeyAccessUser, req: ActiveSubscriptionsRequest): Promise<string[]> {
-  const organizationIds = await organizationRepository.findIdsAdministeredBy(user.id);
+  const organizationIds = await organizationRepository.findIdsAdministeredBy(user.id, 'manageKeys');
   const allowed = await Promise.all(
     organizationIds.map(organizationId =>
       isApiKeyAccessAllowed(user, { billingOwnerType: CreditHolderType.Organization, organizationId }, req)

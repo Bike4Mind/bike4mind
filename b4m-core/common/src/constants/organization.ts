@@ -1,11 +1,17 @@
 import {
+  ASSIGNABLE_ORG_ROLES,
   ORG_ROLE_PERMISSIONS,
+  customRolePermissions,
   hasOrgPermission,
   hasTeamOrgPermission,
   isPlatformRosterAdmin,
+  listedOrgRole,
+  listedOrgRolePermissions,
   orgMemberHasPermission,
   organizationMemberRole,
   type AssignableOrgRole,
+  type OrgCustomRoleSubject,
+  type OrgPermission,
   type OrgPermissionActor,
   type OrgRoleSubject,
 } from './orgRoles';
@@ -132,7 +138,7 @@ export const canViewOrgMemberCredits = (user: OrgPermissionActor, org: OrgRoleSu
 
 /**
  * The billing owner or a platform admin, never anyone holding a role. Not a permission: it guards the
- * owner's own acts (ownership transfer, deleting the team, appointing managers), which no role can
+ * owner's own acts (ownership transfer, deleting the team, changing a Co-owner), which no role can
  * be granted.
  */
 export const isOrgOwnerOrPlatformAdmin = (
@@ -163,9 +169,74 @@ export function canAdministerOrganization(actor: OrgAuthorityActor, organization
 }
 
 /**
- * May this actor remove `targetUserId` from the organization? `manageMembers`, and only the billing
- * owner or a platform roster admin (isPlatformRosterAdmin) may remove anyone who holds a role: removal
- * also clears the target's role, and role holders are the owner's to change.
+ * May this actor change or remove the holder of the role listed for `targetUserId`? The owner and a full
+ * admin may change anyone. A Co-owner is theirs alone. Anyone else needs `manageRoles` and every
+ * permission the target's role grants. False for a user on no role list.
+ *
+ * Keyed on the role lists rather than organizationMemberRole: a stale list entry stays protected, and a
+ * pending invitee, who has no users[] row yet, is on no list.
+ */
+export function canChangeOrgRoleHolder(
+  actor: OrgAuthorityActor,
+  organization: AdministrableOrg,
+  targetUserId: string
+): boolean {
+  if (isOrgOwnerOrPlatformAdmin(actor, organization)) return true;
+  const listed = listedOrgRole(organization, targetUserId);
+  if (listed === null || listed === 'coOwner') return false;
+  return (
+    hasTeamOrgPermission(actor, organization, 'manageRoles') &&
+    holdsOrgPermissions(actor, organization, listedOrgRolePermissions(organization, targetUserId))
+  );
+}
+
+/** Nobody gives out, or edits a role that carries, a permission their own team role lacks; a full admin holds all. */
+const holdsOrgPermissions = (
+  actor: OrgAuthorityActor,
+  organization: AdministrableOrg,
+  permissions: readonly OrgPermission[]
+): boolean => permissions.every(permission => hasTeamOrgPermission(actor, organization, permission));
+
+/** An assignable built-in role, or the id of one of the team's custom roles. */
+export type OrgRoleRef = AssignableOrgRole | (string & {});
+
+export const isAssignableBuiltInOrgRole = (role: string): role is AssignableOrgRole =>
+  (ASSIGNABLE_ORG_ROLES as readonly string[]).includes(role);
+
+/** What giving out `role` would grant, or null when the team has no such role. */
+const assignableRolePermissions = (
+  organization: AdministrableOrg,
+  role: OrgRoleRef
+): readonly OrgPermission[] | null => {
+  if (isAssignableBuiltInOrgRole(role)) return ORG_ROLE_PERMISSIONS[role];
+  const customRole = (organization.customRoles ?? []).find(({ id }) => id === role);
+  return customRole ? customRolePermissions(customRole) : null;
+};
+
+/**
+ * May this actor create a custom role with `permissions`, or change one that has them? `manageRoles`, and
+ * every one of the permissions. An edit asks this for the stored role and again for the new permissions.
+ */
+export const canManageOrgCustomRole = (
+  actor: OrgAuthorityActor,
+  organization: AdministrableOrg,
+  role: Pick<OrgCustomRoleSubject, 'permissions'>
+): boolean =>
+  hasTeamOrgPermission(actor, organization, 'manageRoles') &&
+  holdsOrgPermissions(actor, organization, customRolePermissions(role));
+
+/**
+ * May this actor read a custom role's description, permissions and holders? Whoever manages members or
+ * roles. Everyone else on the team sees names only (toSafeOrganization, dataSubscribeFieldLimits).
+ */
+export const canViewOrgRoleDetails = (actor: OrgAuthorityActor, organization: AdministrableOrg): boolean =>
+  hasOrgPermission(actor, organization, 'manageMembers') || hasOrgPermission(actor, organization, 'manageRoles');
+
+/**
+ * May this actor remove `targetUserId` from the organization? `manageMembers` for a plain member or an
+ * invitee. Removal also clears the target's role, so removing a role holder additionally takes the right
+ * to change that holder (canChangeOrgRoleHolder); a platform roster admin (isPlatformRosterAdmin) may
+ * remove any holder but a Co-owner.
  *
  * Enforced by `organizationService.revokeAccess`; the client's Members tab
  * (components/organizations/Member.tsx) asks it per card so it never offers a refused Revoke.
@@ -176,36 +247,47 @@ export function canRevokeOrgMember(
   targetUserId: string
 ): boolean {
   if (!canAdministerOrganization(actor, organization)) return false;
-  if (isOrgOwnerOrPlatformAdmin(actor, organization) || isPlatformRosterAdmin(actor)) return true;
-  // Keyed on the role lists rather than organizationMemberRole: a pending invitee has no users[] row
-  // yet and stays revocable, while a stale list entry stays protected, as before roles existed.
-  const privileged = [...(organization.adminUserIds ?? []), ...(organization.billingManagerUserIds ?? [])];
-  return !privileged.includes(targetUserId);
+  const listed = listedOrgRole(organization, targetUserId);
+  if (listed === null || canChangeOrgRoleHolder(actor, organization, targetUserId)) return true;
+  return listed !== 'coOwner' && isPlatformRosterAdmin(actor);
 }
 
 /**
- * May this actor give `targetUserId` the role `role`? The single rule behind the Members tab's role
- * menu and `organizationService.setOrganizationMemberRole`.
+ * May this actor give `targetUserId` the role `role` (a built-in, or a custom role's id)? The single rule behind the Members tab's role
+ * menu and `organizationService.setOrganizationMemberRole`. Stepping down is separate: canStepDownOrgRole.
  *
  * - The target must be on the roster (an invitee has no role yet) and must not be the owner: Owner
  *   moves only through the ownership transfer.
  * - The owner or a full admin may assign any assignable role; an `orgs:manage` delegate may assign none.
- * - Anyone else needs `manageMembers` through their own role (hasTeamOrgPermission), may change only
- *   a plain Member, and may hand out only a role whose permissions they hold themselves - so a Manager
- *   can make a Member a Manager, but cannot create a Billing manager or demote another Manager.
+ * - Nobody else changes a Co-owner, or hands out a role with a permission they do not hold themselves.
+ * - With `manageRoles`, any other target whose own permissions the actor holds too.
+ * - With only `manageMembers`, a plain Member - so a Manager can make a Member a Manager, but cannot
+ *   create a Billing manager or demote another Manager.
  */
 export function canAssignOrgRole(
   actor: OrgAuthorityActor,
   organization: AdministrableOrg,
   targetUserId: string,
-  role: AssignableOrgRole
+  role: OrgRoleRef
 ): boolean {
+  const granted = assignableRolePermissions(organization, role);
+  if (granted === null) return false;
   const currentRole = organizationMemberRole(organization, targetUserId);
   if (currentRole === null || currentRole === 'owner') return false;
   if (isOrgOwnerOrPlatformAdmin(actor, organization)) return true;
-  if (!hasTeamOrgPermission(actor, organization, 'manageMembers') || currentRole !== 'member') return false;
-  return ORG_ROLE_PERMISSIONS[role].every(permission => orgMemberHasPermission(organization, actor.id, permission));
+  if (!holdsOrgPermissions(actor, organization, granted)) return false;
+  if (currentRole !== 'member') return canChangeOrgRoleHolder(actor, organization, targetUserId);
+  return (
+    hasTeamOrgPermission(actor, organization, 'manageRoles') ||
+    hasTeamOrgPermission(actor, organization, 'manageMembers')
+  );
 }
+
+/** May `userId` give up their own role and stay as a plain Member? Any role holder but the owner. */
+export const canStepDownOrgRole = (organization: AdministrableOrg, userId: string): boolean => {
+  const role = organizationMemberRole(organization, userId);
+  return role !== null && role !== 'owner' && role !== 'member';
+};
 
 export type OrganizationSeatUsage = { used: number; seats: number; full: boolean };
 

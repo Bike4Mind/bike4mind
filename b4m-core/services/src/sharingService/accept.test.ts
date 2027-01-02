@@ -322,6 +322,13 @@ describe('sharingService - acceptInvite (Organization)', () => {
       false,
     ],
     [
+      'co-owner above Viewer',
+      { userId: 'owner', coOwnerUserIds: ['minter'], users: [{ userId: 'minter', permissions: [Permission.read] }] },
+      { id: 'minter' },
+      [Permission.read, Permission.update],
+      true,
+    ],
+    [
       'manager above Viewer',
       { userId: 'owner', adminUserIds: ['minter'], users: [{ userId: 'minter', permissions: [Permission.read] }] },
       { id: 'minter' },

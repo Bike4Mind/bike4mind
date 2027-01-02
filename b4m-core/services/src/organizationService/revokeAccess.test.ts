@@ -116,13 +116,31 @@ describe('organizationService - revokeAccess', () => {
       userDetails: [
         { id: 'user2', name: 'Second User', email: 'second@example.com', usedCredits: 0, lastCreditUsedAt: null },
       ],
-      adminUserIds: [], // purge normalizes adminUserIds (none appointed here)
+      coOwnerUserIds: [], // purge normalizes every role list (none appointed here)
+      adminUserIds: [],
       billingManagerUserIds: [],
+      customRoles: [],
       publisherUserIds: [], // purge normalizes publisherUserIds too
     };
 
     expect(result).toEqual(expectedUpdatedOrg);
     expect(mockAdapters.db.organizations.removeMember).toHaveBeenCalledWith('org1', 'user1', { block: true });
+  });
+
+  it('drops the removed member from their custom role', async () => {
+    const role = { id: 'r1', name: 'Auditor', description: '', permissions: ['viewAudit' as const] };
+    mockAdapters.db.organizations.findById.mockResolvedValue({
+      ...existingOrganization,
+      customRoles: [{ ...role, memberUserIds: ['user1', 'user2'] }],
+    });
+
+    const { organization: result } = await revokeAccess(
+      mockOwnerUser as IUserDocument,
+      { id: 'org1', userId: 'user1' },
+      mockAdapters
+    );
+
+    expect(result.customRoles).toEqual([{ ...role, memberUserIds: ['user2'] }]);
   });
 
   it('drops the removed member from publisherUserIds', async () => {
@@ -243,6 +261,27 @@ describe('organizationService - revokeAccess', () => {
 
     expect(mockAdapters.db.organizations.removeMember).not.toHaveBeenCalled();
   });
+
+  it.each(['coOwnerUserIds', 'adminUserIds'] as const)(
+    'lets a co-owner remove a %s holder unless it is a co-owner',
+    async field => {
+      mockAdapters.db.organizations.findById.mockResolvedValue({
+        ...existingOrganization,
+        users: [...existingOrganization.users!],
+        userDetails: [...existingOrganization.userDetails!],
+        adminUserIds: field === 'adminUserIds' ? ['user1'] : [],
+        coOwnerUserIds: field === 'coOwnerUserIds' ? ['user2', 'user1'] : ['user2'],
+      });
+      const removal = revokeAccess({ id: 'user2' } as IUserDocument, { id: 'org1', userId: 'user1' }, mockAdapters);
+
+      if (field === 'coOwnerUserIds') {
+        await expect(removal).rejects.toThrow(ForbiddenError);
+        expect(mockAdapters.db.organizations.removeMember).not.toHaveBeenCalled();
+      } else {
+        await expect(removal).resolves.toBeDefined();
+      }
+    }
+  );
 
   it('points a manager removing themselves at leaving instead', async () => {
     mockAdapters.db.organizations.findById.mockResolvedValue({

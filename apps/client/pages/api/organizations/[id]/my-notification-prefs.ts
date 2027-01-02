@@ -1,8 +1,8 @@
 // GET/PUT /api/organizations/:id/my-notification-prefs
-// The caller's own org alert opt-ins. Only alert recipients - the owner and current appointed
-// admins - have prefs; the dispatcher (server-utils organizations/orgAlertDispatcher.ts) reads them.
+// The caller's own org alert opt-ins. Only alert recipients - the owner and whoever else holds
+// `managePolicies` - have prefs; the dispatcher (server-utils organizations/orgAlertDispatcher.ts) reads them.
 
-import { ORG_ALERT_KINDS, resolveOrgAlertOptIn, type OrgAlertKind } from '@bike4mind/common';
+import { ORG_ALERT_KINDS, orgMemberHasPermission, resolveOrgAlertOptIn, type OrgAlertKind } from '@bike4mind/common';
 import { orgAdminNotificationPrefRepository, orgAlertOrganizationIdSchema } from '@bike4mind/database';
 import { organizationRepository } from '@bike4mind/database/infra';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
@@ -18,7 +18,7 @@ const bodySchema = z
 
 type Req = { query: { id?: unknown }; user?: { id: string } };
 
-/** Same "current admin" rule as the dispatcher; a platform admin is not a recipient. 404 otherwise. */
+/** Same `managePolicies` rule as the dispatcher; a platform admin is not a recipient. 404 otherwise. */
 async function loadRecipientRole(req: Req): Promise<{ organizationId: string; role: 'owner' | 'manager' }> {
   const parsedId = orgAlertOrganizationIdSchema.safeParse(req.query.id);
   if (!parsedId.success) throw new BadRequestError('Invalid organization id');
@@ -28,10 +28,8 @@ async function loadRecipientRole(req: Req): Promise<{ organizationId: string; ro
   const userId = req.user!.id;
   if (organization && !organization.personal) {
     if (organization.userId === userId) return { organizationId: organization.id, role: 'owner' };
-    const isCurrentAdmin =
-      (organization.adminUserIds ?? []).includes(userId) &&
-      (organization.users ?? []).some(member => member.userId === userId);
-    if (isCurrentAdmin) return { organizationId: organization.id, role: 'manager' };
+    if (orgMemberHasPermission(organization, userId, 'managePolicies'))
+      return { organizationId: organization.id, role: 'manager' };
   }
   throw new NotFoundError('Organization not found');
 }

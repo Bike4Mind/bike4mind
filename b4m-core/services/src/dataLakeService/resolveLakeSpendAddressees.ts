@@ -1,4 +1,4 @@
-import { orgMemberHasPermission, PLATFORM_LAKES_SYSTEM_USER_ID } from '@bike4mind/common';
+import { orgMemberIdsWithPermission, PLATFORM_LAKES_SYSTEM_USER_ID } from '@bike4mind/common';
 import type {
   IDataLakeAccessGrantRepository,
   IDataLakeDocument,
@@ -49,8 +49,8 @@ export const MAX_ORG_IDS_TO_RESOLVE = 20;
  * suppress a lake's notifications, since the caller treats `[]` as a stable, keep-the-claim
  * outcome.
  *
- * Org-owned lake: the org's billing owner (`userId`), current billing managers and `adminUserIds`
- * without the roster-row check - the owner/admin fields are a superset of `administeredOrgIds` (see
+ * Org-owned lake: the org's billing owner (`userId`), whoever holds `manageContent` or `manageBilling`,
+ * and `adminUserIds` without the roster-row check - the owner/admin fields are a superset of `administeredOrgIds` (see
  * OrganizationModel.findIdsWithAdminRights) and cover `canManageLake`'s org-admin rung. Also folds
  * in any org-principal owner/curator GRANT
  * on this specific lake (canManageLake's org-grant rung) - each such grant's `principalId` is
@@ -106,7 +106,8 @@ export async function resolveLakeSpendAddressees(
         [
           org?.userId,
           ...(org?.adminUserIds ?? []),
-          ...(org?.billingManagerUserIds ?? []).filter(id => org && orgMemberHasPermission(org, id, 'manageBilling')),
+          ...(org ? orgMemberIdsWithPermission(org, 'manageContent') : []),
+          ...(org ? orgMemberIdsWithPermission(org, 'manageBilling') : []),
         ].filter((id): id is string => !!id && id.trim().length > 0)
       );
     }

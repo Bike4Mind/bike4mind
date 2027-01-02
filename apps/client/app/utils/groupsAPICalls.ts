@@ -76,7 +76,7 @@ export const unassignGroupMember = async (organizationId: string, groupId: strin
   await api.delete<{ success: boolean }>(`/api/organizations/${organizationId}/groups/${groupId}/members/${userId}`);
 };
 
-// PUT /api/organizations/:id/admins - set the org's appointed admins (billing owner / platform admin).
+// PUT /api/organizations/:id/admins - set the org's managers (needs `manageRoles`).
 export const setOrganizationAdmins = async (organizationId: string, adminUserIds: string[]): Promise<string[]> => {
   const response = await api.put<{ adminUserIds: string[] }>(`/api/organizations/${organizationId}/admins`, {
     adminUserIds,
@@ -84,7 +84,7 @@ export const setOrganizationAdmins = async (organizationId: string, adminUserIds
   return response.data.adminUserIds;
 };
 
-// PUT /api/organizations/:id/publishers - set who may publish as the org besides its owner (billing owner / platform admin).
+// PUT /api/organizations/:id/publishers - set who may publish as the org besides its owner (needs `manageRoles`).
 export const setOrganizationPublishers = async (
   organizationId: string,
   publisherUserIds: string[]

@@ -21,7 +21,7 @@ export type TransferCandidate = { id: string; name: string; email?: string | nul
 type TransferOwnershipModalProps = {
   open: boolean;
   organizationName: string;
-  /** The org's current managers; ownership can only go to one of them (transferOwnership.ts). */
+  /** The org's current co-owners and managers; ownership can only go to one of them (transferOwnership.ts). */
   candidates: TransferCandidate[];
   transferring: boolean;
   onClose: () => void;
@@ -63,7 +63,7 @@ const TransferOwnershipModal: FC<TransferOwnershipModalProps> = ({
             <FormControl>
               <FormLabel>New owner</FormLabel>
               <Select
-                placeholder="Choose a manager"
+                placeholder="Choose a co-owner or manager"
                 value={newOwnerId}
                 onChange={(_event, value) => setNewOwnerId(value)}
                 slotProps={{ button: { 'data-testid': 'transfer-ownership-select' } }}
@@ -75,14 +75,14 @@ const TransferOwnershipModal: FC<TransferOwnershipModalProps> = ({
                   </Option>
                 ))}
               </Select>
-              <FormHelperText>Only a manager can become the owner.</FormHelperText>
+              <FormHelperText>Only a co-owner or manager can become the owner.</FormHelperText>
             </FormControl>
             <Alert color="warning" variant="soft" data-testid="transfer-ownership-billing-note">
               <Typography level="body-sm">
                 {newOwner?.name ?? 'The new owner'} becomes the team&apos;s billing owner. The subscription and payment
-                method stay with the team, but only the owner can manage them, so billing, invoices and deleting the
-                team move to them. If the billing contact is your email, it changes to theirs. You become a regular
-                member and can then leave the team.
+                method stay with the team, and managing them moves to the new owner along with deleting the team. If the
+                billing contact is your email, it changes to theirs. You become a regular member and can then leave the
+                team.
               </Typography>
             </Alert>
           </Stack>

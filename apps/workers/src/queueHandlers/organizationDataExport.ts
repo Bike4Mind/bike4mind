@@ -5,6 +5,8 @@ import { Readable, Transform } from 'stream';
 import archiver from 'archiver';
 import {
   CreditHolderType,
+  organizationMemberRole,
+  orgCustomRoleOf,
   orgAclRowConfersMembership,
   SettingScopeLevel,
   settingsMap,
@@ -29,7 +31,7 @@ import {
   findOrganizationExportRequest,
   findOrganizationExportObject,
   organizationExportPayload,
-  requireOrganizationExportOwner,
+  requireOrganizationExportAccess,
 } from '@bike4mind/server-utils/utils/organizationDataExport';
 import {
   accountExportDeletionDue,
@@ -132,7 +134,7 @@ export async function buildOrganizationDataExport(
     const assertAuthority = async () => {
       try {
         await lease.assertActive();
-        const currentOrg = await requireOrganizationExportOwner({ id: userId }, requestedId);
+        const currentOrg = await requireOrganizationExportAccess({ id: userId }, requestedId);
         if (request.occurredAt.getTime() + ORGANIZATION_EXPORT_TTL_MS <= Date.now())
           throw new Error('Organization export request expired');
         return currentOrg;
@@ -156,7 +158,7 @@ export async function buildOrganizationDataExport(
       await EmailEvents.Send.publish({
         to: email,
         subject: 'Your organization data export is ready',
-        body: `<p>Your organization metadata and CSV export is ready. Projects, notebooks and files are excluded.</p><p><a href="${escapeHtml(url)}">Download from organization settings</a></p><p>Sign in as the organization owner. The export expires at ${new Date(request.occurredAt.getTime() + ORGANIZATION_EXPORT_TTL_MS).toISOString()}.</p>`,
+        body: `<p>Your organization metadata and CSV export is ready. Projects, notebooks and files are excluded.</p><p><a href="${escapeHtml(url)}">Download from organization settings</a></p><p>Sign in with the account that requested it. The export expires at ${new Date(request.occurredAt.getTime() + ORGANIZATION_EXPORT_TTL_MS).toISOString()}.</p>`,
       });
     };
     const existing = await findOrganizationExportObject(storage, id, userId, exportJobId, request);
@@ -240,12 +242,12 @@ export async function buildOrganizationDataExport(
         { name: 'settings.json' }
       );
       const memberIds = new Set([
-        userId,
+        org.userId,
         ...(org.users ?? []).filter(orgAclRowConfersMembership).map(row => row.userId),
       ]);
       const members = [...memberIds].map(memberId => ({
         userId: memberId,
-        role: memberId === userId ? 'owner' : (org.adminUserIds ?? []).includes(memberId) ? 'manager' : 'member',
+        role: orgCustomRoleOf(org, memberId)?.name ?? organizationMemberRole(org, memberId),
         maxCredits: org.userDetails?.find(row => row.id === memberId)?.maxCredits,
       }));
       appendCsv(Readable.from(members), ['userId', 'role', 'maxCredits'], 'members.csv');

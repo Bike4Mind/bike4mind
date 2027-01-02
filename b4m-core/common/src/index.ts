@@ -80,6 +80,7 @@ export type { GeneratedFile } from './schemas/quest';
 export * from './constants/user';
 export * from './constants/organization';
 export * from './constants/orgRoles';
+export * from './constants/orgCustomRoles';
 export * from './constants/orgArtifactRoles';
 export * from './constants/officialPublishing';
 export * from './constants/dataLakes';

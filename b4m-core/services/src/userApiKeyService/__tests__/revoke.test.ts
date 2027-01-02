@@ -194,7 +194,7 @@ describe('revokeUserApiKey', () => {
 
       await revokeUserApiKey('admin-user', { keyId: 'key-1' }, adapters);
 
-      expect(orgs.findIdsAdministeredBy).toHaveBeenCalledWith('admin-user');
+      expect(orgs.findIdsAdministeredBy).toHaveBeenCalledWith('admin-user', 'manageKeys');
       expect(repo.findByOrganizationIdsAndId).toHaveBeenCalledWith(['org-1'], 'key-1');
       expect(repo.revokeIfNotDisabled).toHaveBeenCalledWith('key-1', 'admin-user', undefined);
     });

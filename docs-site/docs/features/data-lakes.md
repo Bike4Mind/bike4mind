@@ -132,7 +132,7 @@ Yes. Add **Item rules** to the configuration. See [Item rules](./data-lake-resea
 Often, from the lake's **History** tab. See [History and Undo](./data-lake-research.md#history-and-undo).
 
 **Who can connect a Google Drive folder to a Data Lake?**
-On an organization Data Lake, an organization owner or manager (or a platform admin). On a
+On an organization Data Lake, an organization owner, co-owner or manager (or a platform admin). On a
 personal Data Lake, only the person who created it: the folder syncs using their own linked Google
 Drive, so unlinking Google Drive from their profile stops that sync until they link it again and
 reconnect the folder. Either way the Data Lake must be connector-fed and in the Draft or Live status. A curated
@@ -141,7 +141,7 @@ Data Lake, personal or organization. To move a Drive-fed Data Lake into or out o
 disconnect its folder first and reconnect it afterwards.
 
 **Who can connect a GitHub repository to a Data Lake, and what if the lake is curated?**
-On an organization Data Lake, an organization owner or manager (or a platform admin). On a personal
+On an organization Data Lake, an organization owner, co-owner or manager (or a platform admin). On a personal
 Data Lake, only the person who created it, who is also the only one who can re-sync or disconnect it.
 The Data Lake must be connector-fed and in the Draft or Live status. A repository can feed only one Data Lake,
 personal or organization. To move a GitHub-fed Data Lake into or out of an organization, disconnect

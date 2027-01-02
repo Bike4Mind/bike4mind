@@ -1,7 +1,7 @@
 import {
   ORG_ARTIFACT_MAX_VERSIONS,
   ORG_ARTIFACT_ROLES,
-  organizationMemberRole,
+  orgMemberHasPermission,
   type IUserDocument,
   type OrgArtifactAccessChange,
   type OrgArtifactChangeResponse,
@@ -252,9 +252,8 @@ export async function changeOrgArtifactAccess(
     } else if (userId && change.role === null) {
       await OrgArtifactRoleModel.deleteOne({ orgArtifactId, userId }).session(session);
     } else if (userId && change.role) {
-      const teamRole = organizationMemberRole(organization, userId);
-      if (teamRole === 'owner' || teamRole === 'manager') {
-        throw new BadRequestError('Owners and managers can always manage this.');
+      if (orgMemberHasPermission(organization, userId, 'manageContent')) {
+        throw new BadRequestError('People who manage team content can always manage this.');
       }
       const isMember = await orgArtifactRoleRepository.setForMember(
         { organizationId: artifact.organizationId, orgArtifactId, userId, role: change.role },

@@ -17,6 +17,8 @@ import {
   OrganizationTabs,
   ORG_TAB_AUDIENCE,
   isOrgTabLocked,
+  canOpenOrgGroups,
+  canOpenOrgSettings,
   resolveAccessibleTab,
   resolveOrgTabView,
 } from '../orgTabAccess';
@@ -230,6 +232,31 @@ describe('Organization Permissions', () => {
     it('denies a stranger', () => {
       expect(canSetAdmins({ id: 'stranger999' }, org)).toBe(false);
     });
+  });
+});
+
+describe('tabs opened by either of two permissions', () => {
+  const holding = (permission: 'exportData' | 'managePolicies' | 'manageRoles' | 'manageMembers' | 'viewUsage') => ({
+    userId: 'owner',
+    users: [{ userId: 'u' }],
+    customRoles: [{ id: 'r', name: 'R', permissions: [permission], memberUserIds: ['u'] }],
+  });
+
+  it.each([
+    ['exportData', true],
+    ['managePolicies', true],
+    ['viewUsage', false],
+  ] as const)('opens Settings for %s: %s', (permission, opens) => {
+    expect(canOpenOrgSettings({ id: 'u' }, holding(permission))).toBe(opens);
+  });
+
+  it.each([
+    ['manageRoles', true],
+    ['manageMembers', true],
+    ['viewUsage', false],
+  ] as const)('opens Groups for %s: %s', (permission, opens) => {
+    expect(canOpenOrgGroups({ id: 'u' }, holding(permission))).toBe(opens);
+    expect(canOpenOrgGroups({ id: 'u' }, { ...holding(permission), personal: true })).toBe(false);
   });
 });
 
@@ -553,6 +580,7 @@ describe('resolveOrgTabView', () => {
 describe('ORG_TAB_AUDIENCE', () => {
   it('pins the audience of every gated tab and leaves the open tabs out', () => {
     expect(ORG_TAB_AUDIENCE).toEqual({
+      [OrganizationTabs.Roles]: 'owner',
       [OrganizationTabs.Groups]: 'managers',
       [OrganizationTabs.Usage]: 'managers',
       [OrganizationTabs.Analysis]: 'managers',

@@ -2,7 +2,7 @@
 title: 'Teams'
 description: 'How Teams work in Bike4Mind: creating a team, what it costs, how many people and credits it includes, who pays for usage, and how to manage members and roles'
 sidebar_position: 7
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-30
 tags: [organizations, teams, collaboration]
 ---
 
@@ -43,16 +43,19 @@ Usage is charged to whichever account you have selected in the account menu, not
 
 ## Add and manage members
 
-Open a Team with **Open** on its card. The tabs on the left are grouped: **Team** (Overview, Members, Library, Groups), **Insights** (Usage, Analysis), **Integrations**, and **Admin** (Domains, Spaces, Billing, API keys, Audit, Settings). Everyone sees Overview, Members and Library; the other tabs appear only for people with the right access (see [Roles](#roles)), and **Spaces** appears only where Spaces is enabled. The **Integrations** tab holds the Slack, GitHub, Webhooks and Connectors sections, and each section appears only for people who may manage it. The Usage tab, which shows the Team's credit usage, is for the owner, Team managers, billing managers and platform admins. The **Settings** tab, where the Team name, description and system prompt are edited, is for the owner, Team managers and platform admins; only the owner and platform admins see the billing contact there. The **Billing** tab is visible to the owner, billing managers and platform admins; a Team manager sees a locked entry with a read-only summary of credits and seats. A Team manager or billing manager finds the Team in the Teams list marked with a **Manager** or **Billing manager** badge.
+Open a Team with **Open** on its card. The tabs on the left are grouped: **Team** (Overview, Members, Roles, Library, Groups), **Insights** (Usage, Analysis), **Integrations**, and **Admin** (Domains, Spaces, Billing, API keys, Audit, Settings). Everyone sees Overview, Members and Library; the other tabs appear only for people with the right access (see [Roles](#roles)), and **Spaces** appears only where Spaces is enabled. The **Roles** tab is for the owner, co-owners, platform admins and anyone whose custom role includes **Manage roles**. The **Integrations** tab holds the Slack, GitHub, Webhooks and Connectors sections, and each section appears only for people who may manage it. The Usage tab, which shows the Team's credit usage, is for the owner, co-owners, Team managers, billing managers and platform admins. The **Settings** tab, where the Team name, description and system prompt are edited, is for the owner, co-owners, Team managers and platform admins; only the owner, co-owners and platform admins see the billing contact there. The **Billing** tab is visible to the owner, co-owners, billing managers and platform admins; a Team manager sees a locked entry with a read-only summary of credits and seats. A co-owner, Team manager or billing manager finds the Team in the Teams list marked with a badge that names their role, and so does someone with a custom role.
+
+Wherever this page says what the owner can do, a co-owner can do the same, except transferring ownership, deleting the Team and changing or removing another co-owner.
 
 On the **Members** tab:
 
 - The **Seats** card shows how many seats are in use, for example "3 of 10 seats used". Pending invites hold a seat until they are accepted or cancelled.
 - The Team owner, Team managers and platform admins see each member's email address. Other members see names only.
-- The Team owner and Team managers who are on the Team's roster can invite people and cancel pending invites. The Team owner, Team managers and platform admins can remove members. Only the owner and platform admins can remove a Team manager or a billing manager. Click **Add Member**, type at least 3 characters, select a person and add them. The search finds people you already share a Team or project with by name, or anyone by their full email address. Pick an access level in the **Role** menu first: **Viewer** (the default), **Editor**, or **Admin** (only the owner and platform admins can offer Admin). They receive an invite and appear in the **Pending invitations** table until they accept; **Bulk invite** sends many invites at once.
+- Wherever this list names Team managers, a custom role with **Manage members** can do the same with members who hold no role.
+- The Team owner and Team managers who are on the Team's roster can invite people and cancel pending invites. The Team owner, Team managers and platform admins can remove members. Only the owner, co-owners and platform admins can remove a Team manager or a billing manager, and only the owner and platform admins can remove a co-owner. Click **Add Member**, type at least 3 characters, select a person and add them. The search finds people you already share a Team or project with by name, or anyone by their full email address. Pick an access level in the **Role** menu first: **Viewer** (the default), **Editor**, or **Admin** (only the owner, co-owners and platform admins can offer Admin). They receive an invite and appear in the **Pending invitations** table until they accept; **Bulk invite** sends many invites at once.
 - If every seat is taken, **Add Member** is disabled. People who can open the Billing tab see "All seats are in use." with an **Add seats** link to it; others see "All seats are in use. Ask the team owner to add seats."
-- Use the three-dot menu on a member's row to choose **Set monthly limit** or **Remove member**. On your own row the menu offers **Leave team** (the owner cannot leave). Each option appears only to people who are allowed to use it.
-- In the **Pending invitations** table, people who can invite see **Resend** and **Cancel** on each row. **Resend** is not offered on an invite with the **Admin** access level unless you are the owner or a platform admin. **Cancel** asks you to confirm with a **Cancel invitation** dialog. A row whose email address is shown masked (one someone else typed) shows "Only the inviter can manage this one" instead.
+- Use the three-dot menu on a member's row to choose **Set monthly limit** or **Remove member**. On your own row the menu offers **Leave team** (the owner cannot leave), and **Step down to Member** if you hold a role. Each option appears only to people who are allowed to use it.
+- In the **Pending invitations** table, people who can invite see **Resend** and **Cancel** on each row. **Resend** is not offered on an invite with the **Admin** access level unless you are the owner, a co-owner or a platform admin. **Cancel** asks you to confirm with a **Cancel invitation** dialog. A row whose email address is shown masked (one someone else typed) shows "Only the inviter can manage this one" instead.
 - **Remove member** opens a removal step that lists what the member owns in the Team: files and artifacts saved to the Team, plus projects, notebooks and agents shared into the Team's groups. A notebook or agent inside a shared project is listed only if it is shared into a group itself. By default that content stays with the departing member, so nothing moves unless you choose otherwise. Pick **Transfer to another member** and choose a current member to make them the owner of that content instead. A transferred project is renamed with a "(transferred)" suffix ("(transferred 2)" and so on if that name is taken). Either way, the member's API keys billed to the Team are revoked and their access ends. Pages the member published to the Team go to the member you transfer to, or to the Team owner if you keep the content with the member. When a member leaves the Team, their Team pages go to the Team owner. Embed keys the member created for the Team's agents are not revoked, so an embedded chat widget keeps working. Team storage usage does not change. A removed member cannot rejoin on their own through a verified domain, a partner signup or a share link, and their pending invites to the Team are cancelled. To let them back in, add them again or send them a named invite. A member who leaves on their own can rejoin as before.
 - The Team owner, Team managers and platform admins can cap monthly credit spending. The **Monthly credit limit per member** card sets a default (**Set limit** or **Change limit**), and **Set monthly limit** in a member's menu sets a limit for one person. With no limit, members can spend from the pool without a monthly cap.
 
@@ -103,25 +106,71 @@ Estimates are counts of eligible records. The counts can change before cleanup, 
 Each member shows a role label on the Members tab.
 
 - **Owner:** holds the Team's subscription; ownership moves only through the ownership transfer. The owner can do everything below.
+- **Co-owner:** can do everything the owner can, including billing, integrations and data export, except transfer ownership, delete the Team, or change or remove another co-owner. A Team can have any number of co-owners. Being a co-owner does not by itself let someone publish officially for the Team; a co-owner can add publishers, including themselves.
 - **Manager:** manages members, groups, member credit limits, connectors, Team API keys and Team data lake sources, sees the Team audit trail and the Usage tab, and edits the Settings tab. Managers get only a read-only summary on the Billing tab and do not manage the Team's Slack, GitHub and webhook integrations.
 - **Billing manager:** manages the subscription, seats and payment on the Billing tab, and sees the Usage tab.
 - **Member:** uses the Team's shared resources.
+- **Custom roles:** roles your Team defines itself, with the permissions you pick (see [Custom roles](#custom-roles)).
+
+Each person holds one role in a Team.
 
 ### Changing a member's role
 
-Open the **Members** tab and use the **Role** menu on a member's row to choose **Manager**, **Billing manager** or **Member**. The menu shows only the changes you are allowed to make:
+Open the **Members** tab and use the **Role** menu on a member's row to choose **Co-owner**, **Manager**, **Billing manager**, **Member** or one of the Team's custom roles. Giving someone a new role replaces the one they had. The menu shows only the changes you are allowed to make:
 
-- The owner and platform admins can give any member any of the three roles.
+- The owner and platform admins can give any member any of these roles.
+- A co-owner can also give any of these roles, but cannot change another co-owner.
 - A Team manager can make a member a Manager. A Team manager cannot change another manager or a billing manager, and cannot give the Billing manager role.
+- Anyone who may give out roles can give a custom role only if they hold every permission in it themselves, and cannot change or remove someone whose role has a permission they lack.
 - Billing managers and members do not see the menu.
 
-Each role change is recorded in the Team's audit trail. Ownership is not a role you can pick here; the owner hands it over with the ownership transfer on the Settings tab.
+### Custom roles
+
+When none of the built-in roles fits, make your own. Open the **Roles** tab to see every role, what it can do and how many people hold it. Built-in roles cannot be changed, but you can **View** or **Duplicate** a Co-owner, Manager or Billing manager from the row's menu.
+
+To make a role:
+
+1. On the **Roles** tab, choose **Create role**.
+2. Under **Start from**, pick **Blank** or a built-in role to copy its permissions.
+3. Enter a **Name** and, if you like, a description.
+4. Tick the permissions the role should have. At least one is needed. A permission you do not have yourself cannot be ticked.
+5. Choose **Create role**, then give the role to people from the **Members** tab.
+
+The permissions are:
+
+| Permission          | Allows                                                               |
+| ------------------- | -------------------------------------------------------------------- |
+| Manage members      | Invite and remove members, and manage groups, domains and spaces     |
+| Manage roles        | Choose who holds each role and who can publish officially            |
+| Manage billing      | Change seats, pay invoices and open the billing portal               |
+| Manage policies     | Set credit limits, two-factor rules, model access and data retention |
+| Manage integrations | Connect Slack, GitHub and webhooks                                   |
+| Manage API keys     | Create, rotate and revoke Team API keys                              |
+| Manage content      | Manage Team data lakes, skills, work items and feedback              |
+| View usage          | See the Team's credit spending                                       |
+| View audit log      | Read and export the Team's audit log                                 |
+| Export data         | Download a copy of the Team's data                                   |
+
+Good to know:
+
+- **Edit** changes a role for everyone who holds it right away. When you change the permissions of a role someone holds, you first see what is added and removed.
+- A role that someone holds cannot be deleted. Give those people another role first.
+- A copy does not follow the role it came from; later changes to one do not reach the other.
+- A Team can have up to 20 custom roles. You cannot invite someone straight into one; give it to them once they have joined.
+- Everyone on the Team can see the names of its roles. Only people who manage members or roles can see what a role allows and who holds it.
+- Personal teams have no roles.
+
+### Step down to Member
+
+If you are a co-owner, manager or billing manager, or hold a custom role, you can give up your role and stay on the Team. On the **Members** tab, open the three-dot menu on your own row, choose **Step down to Member** and confirm with **Step down**. Your access changes right away, and only the owner or someone who manages roles can give the role back. The owner cannot step down; transfer ownership first.
+
+Each role change is recorded in the Team's audit trail. Ownership is not a role you can pick here; the owner hands it over to a co-owner or manager with the ownership transfer on the Settings tab.
 
 ### Access levels
 
-- **Viewer**, **Editor** and **Admin:** the access level an invite carries, shown in the **Role** column of **Pending invitations**. Viewer is the default. These labels do not decide who manages the roster: the Team owner, Team managers and platform admins do.
+- **Viewer**, **Editor** and **Admin:** the access level an invite carries, shown in the **Role** column of **Pending invitations**. Viewer is the default. These labels do not decide who manages the roster: the Team owner, co-owners, Team managers, custom roles with **Manage members** and platform admins do.
 
-## Billing tab (owner, billing managers and platform admins)
+## Billing tab (owner, co-owners, billing managers and platform admins)
 
 The Billing tab shows:
 
@@ -132,7 +181,7 @@ The Billing tab shows:
 - **Billing Portal** to update your payment method.
 - **Billing History**, the list of the Team's invoices.
 
-If a payment fails, the Team shows **Payment Issue** and the Billing Portal is where you update your card. The Team owner, billing managers and platform admins also see **Pay now**, which charges the open invoice right away. If the charge is declined, the reason appears under the button.
+If a payment fails, the Team shows **Payment Issue** and the Billing Portal is where you update your card. The Team owner, co-owners, billing managers and platform admins also see **Pay now**, which charges the open invoice right away. If the charge is declined, the reason appears under the button.
 
 ## Related Features
 

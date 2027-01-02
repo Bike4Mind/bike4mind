@@ -1,12 +1,19 @@
 import { FC, useMemo } from 'react';
 import { Autocomplete, Card, FormControl, FormHelperText, FormLabel, Stack, Typography } from '@mui/joy';
-import { IOrganizationDocument, IUserDocument, WithId, orgAclRowConfersMembership } from '@bike4mind/common';
+import {
+  IOrganizationDocument,
+  IUserDocument,
+  WithId,
+  canAssignOrgRole,
+  orgAclRowConfersMembership,
+} from '@bike4mind/common';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useGetOrganizationUsers } from '@client/app/hooks/data/user';
 import { setOrganizationAdmins, setOrganizationPublishers } from '@client/app/utils/groupsAPICalls';
 import { getErrorMessage } from '@client/app/utils/error';
 import { useUser } from '@client/app/contexts/UserContext';
+import { canManageOrgGroups } from '@client/app/routes/organizations/orgTabAccess';
 import { OrganizationGroupsList } from './OrganizationGroupsList';
 import OrgPublishersEditor from './OrgPublishersEditor';
 import OrgFormSaveBar from './OrgFormSaveBar';
@@ -14,15 +21,14 @@ import { useStagedIds } from './useStagedIds';
 
 interface OrganizationGroupsProps {
   organization: WithId<IOrganizationDocument>;
-  /** Billing owner or platform admin - only they may appoint/remove org admins. */
+  /** `manageRoles`: the right to appoint managers and publishers. */
   canSetAdmins: boolean;
 }
 
 /**
- * Customer-side group management (org-groups #1172, Phase 5). Rendered only for a billing owner,
- * an appointed org admin, or a platform admin (the route gates the tab). Lets them appoint org
- * admins (billing owner/platform admin only) and manage group members via the shared
- * OrganizationGroupsList. Assignment is scoped to org members; the write-path invariant is enforced
+ * Customer-side group management (org-groups #1172, Phase 5). The route opens the tab for `manageRoles`,
+ * which appoints managers and publishers, and for `manageMembers`, which manages the groups through the
+ * shared OrganizationGroupsList; each sees only its own part. Assignment is scoped to org members; the write-path invariant is enforced
  * server-side.
  */
 const OrganizationGroups: FC<OrganizationGroupsProps> = ({ organization, canSetAdmins }) => {
@@ -47,6 +53,18 @@ const OrganizationGroups: FC<OrganizationGroupsProps> = ({ organization, canSetA
         (organization.users ?? []).some(row => row.userId === member.id && orgAclRowConfersMembership(row))
       ),
     [members, organization.users]
+  );
+
+  // The route refuses a co-owner here, and anyone whose current role the viewer may not change.
+  const appointableManagers = useMemo(
+    () =>
+      assignableMembers.filter(
+        member =>
+          !(organization.coOwnerUserIds ?? []).includes(member.id) &&
+          !!currentUser &&
+          canAssignOrgRole(currentUser, organization, member.id, 'manager')
+      ),
+    [assignableMembers, currentUser, organization]
   );
 
   const adminsMutation = useMutation({
@@ -91,7 +109,7 @@ const OrganizationGroups: FC<OrganizationGroupsProps> = ({ organization, canSetA
       {canSetAdmins && (
         <OrgAdminsEditor
           members={members}
-          assignableMembers={assignableMembers}
+          assignableMembers={appointableManagers}
           selected={admins.selected}
           onSelectedChange={admins.setSelected}
         />
@@ -120,12 +138,12 @@ const OrganizationGroups: FC<OrganizationGroupsProps> = ({ organization, canSetA
         />
       )}
 
-      <OrganizationGroupsList organization={organization} />
+      {canManageOrgGroups(currentUser, organization) && <OrganizationGroupsList organization={organization} />}
     </Stack>
   );
 };
 
-/** Add/remove org managers (stored as `adminUserIds`; billing owner + platform admin only). */
+/** Add/remove org managers (stored as `adminUserIds`). */
 const OrgAdminsEditor: FC<{
   /** The whole org roster - resolves the CURRENT appointments to chips, eligible or not. */
   members: IUserDocument[];
@@ -163,9 +181,9 @@ const OrgAdminsEditor: FC<{
           />
           <FormHelperText>
             Managers manage members, groups, team policies, API keys and team content (including GitHub and Drive
-            sources for team data lakes), and can view usage and the audit trail. Billing stays with the billing owner
-            and billing managers, and integrations and their secrets with the billing owner. Adding a billing manager
-            here makes them a manager instead.
+            sources for team data lakes), and can view usage and the audit trail. Billing stays with the owner,
+            co-owners and billing managers, and integrations and their secrets with the owner and co-owners. Adding a
+            billing manager or someone with a custom role here makes them a manager instead.
           </FormHelperText>
         </FormControl>
       </Stack>

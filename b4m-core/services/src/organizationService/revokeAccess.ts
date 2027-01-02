@@ -81,12 +81,12 @@ export const revokeAccess = async (
     throw new NotFoundError(`Organization not found for id: ${id}`);
   }
 
-  // Removing a manager edits the Managers list, which only the owner may do (see canRevokeOrgMember).
+  // Removing a role holder also edits their role, so it takes the right to change them (see canRevokeOrgMember).
   if (!canRevokeOrgMember(user, organization, userId)) {
     if (userId === user.id) {
-      throw new BadRequestError('Use leave to exit the organization; managers cannot remove themselves');
+      throw new BadRequestError('Use leave to exit the organization; you cannot remove yourself');
     }
-    throw new ForbiddenError('Only the organization owner can remove a manager');
+    throw new ForbiddenError('You cannot remove a member who holds this role');
   }
 
   organization.users = organization.users.filter(user => user.userId.toString() !== userId);
@@ -105,8 +105,10 @@ export const revokeAccess = async (
       ? pageSuccessorUserId
       : organization.userId;
   const purged = await purgeOrgMembershipArtifacts(userId, organization, { userId: user.id }, adapters, pageSuccessor);
+  organization.coOwnerUserIds = purged.coOwnerUserIds;
   organization.adminUserIds = purged.adminUserIds;
   organization.billingManagerUserIds = purged.billingManagerUserIds;
+  organization.customRoles = purged.customRoles;
   organization.publisherUserIds = purged.publisherUserIds;
 
   await adapters.db.organizations.removeMember(organization.id, userId, { block: true });

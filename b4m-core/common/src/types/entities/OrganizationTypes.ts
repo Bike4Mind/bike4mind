@@ -7,7 +7,9 @@ import {
   ICreditHolderMethods,
 } from './CreditHolderTypes';
 import { IModelConfig } from './ModelConfigTypes';
-import type { AssignableOrgRole } from '../../constants/orgRoles';
+import type { OrgRoleRef } from '../../constants/organization';
+import type { OrgCustomRole } from '../../constants/orgCustomRoles';
+import type { OrgPermission } from '../../constants/orgRoles';
 import type { OrganizationRetentionPolicy } from './OrganizationRetention';
 import type { OrganizationSharingPolicy } from '../../organizationSharingPolicy';
 import type { IOrgBudgetAlerts } from './OrgAlertTypes';
@@ -45,10 +47,17 @@ export interface IOrganization extends ICreditHolder, IModelConfig {
    */
   adminUserIds: string[];
   /**
+   * User ids holding the Co-owner role (constants/orgRoles.ts): every permission, but not the owner's own
+   * acts. Like `adminUserIds`, an entry counts only with a `users[]` row; the role lists are disjoint.
+   */
+  coOwnerUserIds?: string[];
+  /**
    * User ids holding the Billing manager role (constants/orgRoles.ts): billing and usage, no roster
    * control. Like `adminUserIds`, an entry counts only with a `users[]` row; Manager wins on overlap.
    */
   billingManagerUserIds?: string[];
+  /** The team's own roles (constants/orgCustomRoles.ts), at most ORG_CUSTOM_ROLE_LIMIT. */
+  customRoles?: OrgCustomRole[];
   /** URL address of the org's official feed (/o/{slug}); unique across orgs, absent until first enabled. */
   slug?: string;
   /** Set by a platform admin. Turning it off hides official posts without deleting them. */
@@ -245,13 +254,14 @@ export interface IOrganizationRepository
   ): Promise<IOrganizationDocument | null>;
 
   /**
-   * IDs of every organization the user administers: billing owner, or a current manager (an
-   * `adminUserIds` entry with a `users[]` row) - the set `canAdministerOrganization` admits.
+   * IDs of every organization where the user's own role grants `permission` - the set
+   * `orgMemberHasPermission` admits. Name the permission of the resource being listed.
    *
    * @param userId - The user ID
+   * @param permission - What the caller needs to be allowed to manage
    * @returns Bare list of organization IDs, suitable for an `$in` filter
    */
-  findIdsAdministeredBy(userId: string): Promise<string[]>;
+  findIdsAdministeredBy(userId: string, permission: OrgPermission): Promise<string[]>;
 
   /**
    * IDs of every organization the user is a MEMBER of: the org's owner (`userId`) or a
@@ -277,9 +287,8 @@ export interface IOrganizationRepository
   findMemberUserIds(organizationId: string): Promise<OrgMemberPopulation>;
 
   /**
-   * IDs of every organization where the user holds admin RIGHTS: billing owner (`userId`) OR a
-   * manager (`adminUserIds` entry that also has a `users[]` row). Same set as `findIdsAdministeredBy`,
-   * kept as a separate name for its data-lake callers. This is the org-admin set data-lake management
+   * IDs of every organization where the user holds admin RIGHTS over content:
+   * `findIdsAdministeredBy(userId, 'manageContent')`, kept as a separate name for its data-lake callers. This is the org-admin set data-lake management
    * consults: an org admin may manage any lake scoped to that org (see `canManageLake`). Returns a
    * bare id list, suitable for an `$in` filter or membership test.
    */
@@ -319,11 +328,24 @@ export interface IOrganizationRepository
   clearRemovedMember(organizationId: string, userId: string): Promise<void>;
 
   /**
-   * Give one member one assignable role, keeping `adminUserIds` and `billingManagerUserIds` disjoint
-   * (one atomic update; idempotent). Manager and Billing manager match only while the user holds a
-   * `users[]` row that confers membership. Returns false when nothing matched.
+   * Give one member one role, a built-in or a custom role's id, keeping every role's holder list disjoint
+   * (one atomic update; idempotent). Roles above Member match only while the user holds a
+   * `users[]` row that confers membership, and a custom role only while it exists. Returns false when
+   * nothing matched.
    */
-  setMemberRole(organizationId: string, userId: string, role: AssignableOrgRole): Promise<boolean>;
+  setMemberRole(organizationId: string, userId: string, role: OrgRoleRef): Promise<boolean>;
+
+  /** Append a custom role. Returns false when the org already has ORG_CUSTOM_ROLE_LIMIT of them, or is gone. */
+  addCustomRole(organizationId: string, role: OrgCustomRole): Promise<boolean>;
+
+  /** Replace a custom role's name, description and permissions, leaving its holders. False when it is gone. */
+  updateCustomRole(
+    organizationId: string,
+    role: Pick<OrgCustomRole, 'id' | 'name' | 'description' | 'permissions'>
+  ): Promise<boolean>;
+
+  /** Delete a custom role. False when it is gone or someone on the roster still holds it. */
+  deleteCustomRole(organizationId: string, roleId: string): Promise<boolean>;
 
   /**
    * Set one member's monthly credit budget override (`userDetails[].maxCredits`; null inherits the

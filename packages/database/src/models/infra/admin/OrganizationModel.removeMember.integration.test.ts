@@ -30,6 +30,7 @@ describe('OrganizationModel.removeMember', () => {
       userId: 'owner',
       users: [member('leaver'), member('stayer')],
       userDetails: [details('leaver'), details('stayer')],
+      coOwnerUserIds: ['leaver', 'stayer'],
       adminUserIds: ['leaver', 'stayer'],
       billingManagerUserIds: ['leaver', 'stayer'],
       publisherUserIds: ['leaver', 'stayer'],
@@ -40,6 +41,7 @@ describe('OrganizationModel.removeMember', () => {
     const after = await Organization.findById(created.id).lean();
     expect(after!.users.map(u => u.userId)).toEqual(['stayer']);
     expect(after!.userDetails!.map(d => d.id)).toEqual(['stayer']);
+    expect(after!.coOwnerUserIds).toEqual(['stayer']);
     expect(after!.adminUserIds).toEqual(['stayer']);
     expect(after!.billingManagerUserIds).toEqual(['stayer']);
     expect(after!.publisherUserIds).toEqual(['stayer']);

@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient, useInfiniteQuery } from '@tansta
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import {
-  AssignableOrgRole,
   IOrganizationDocument,
   isOrgMember,
   WithId,
@@ -10,6 +9,7 @@ import {
   FileGeneratePresignedUrlResponseType,
   type IOrgBudgetAlerts,
   type OrgAlertKind,
+  type OrgRoleRef,
   type OrgAlertKindPrefs,
 } from '@bike4mind/common';
 import { toast } from 'sonner';
@@ -626,29 +626,26 @@ export function useUpdateMyOrgNotificationPrefs() {
   });
 }
 
-/** Set a member's team role (Manager, Billing manager or Member); the server enforces who may assign which. */
+type MemberRoleInput = { organizationId: string; userId: string; role: OrgRoleRef };
+
+const putMemberRole = async ({ organizationId, userId, role }: MemberRoleInput) => {
+  const response = await api.put<WithId<IOrganizationDocument>>(
+    `/api/organizations/${organizationId}/members/${userId}/role`,
+    { role }
+  );
+  return response.data;
+};
+
+/** Set a member's team role; the server enforces who may assign which. */
 export function useSetOrganizationMemberRole() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({
-      organizationId,
-      userId,
-      role,
-    }: {
-      organizationId: string;
-      userId: string;
-      role: AssignableOrgRole;
-    }) => {
-      const response = await api.put<WithId<IOrganizationDocument>>(
-        `/api/organizations/${organizationId}/members/${userId}/role`,
-        { role }
-      );
-      return response.data;
-    },
+    mutationFn: putMemberRole,
     onSuccess: organization => {
       updateAllQueryData(queryClient, 'organizations', 'write', organization);
       queryClient.invalidateQueries({ queryKey: ['organizations'] });
+      queryClient.invalidateQueries({ queryKey: ['users', 'organization'] });
       toast.success('Role updated');
     },
     onError: (error: unknown) => {
@@ -657,7 +654,27 @@ export function useSetOrganizationMemberRole() {
   });
 }
 
-/** Hand the organization's billing ownership to one of its managers. */
+/** Give up your own role and stay on the team as a Member. */
+export function useStepDownOrganizationRole() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ organizationId, userId }: Omit<MemberRoleInput, 'role'>) =>
+      putMemberRole({ organizationId, userId, role: 'member' }),
+    onSuccess: organization => {
+      updateAllQueryData(queryClient, 'organizations', 'write', organization);
+      queryClient.invalidateQueries({ queryKey: ['organizations'] });
+      // Emails and member budgets in the roster depend on the role just given up.
+      queryClient.invalidateQueries({ queryKey: ['users', 'organization'] });
+      toast.success(`You are now a Member of ${organization.name}.`);
+    },
+    onError: (error: unknown) => {
+      toast.error(getErrorMessage(error));
+    },
+  });
+}
+
+/** Hand the organization's billing ownership to one of its co-owners or managers. */
 export function useTransferOrganizationOwnership() {
   const queryClient = useQueryClient();
 
