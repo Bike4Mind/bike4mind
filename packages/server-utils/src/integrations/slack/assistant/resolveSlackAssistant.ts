@@ -23,13 +23,10 @@ export async function resolveSlackAssistant(params: {
   if (!token) return null;
 
   // Loaded only for linked users, keeping the Slack SDK off every other turn's import graph.
-  const [{ createSlackUserClient }, { SlackWebApiAssistantBackend }, { createSlackCallBudget }] = await Promise.all([
-    import('./slackUserClient'),
-    import('./webApiBackend'),
-    import('./slackCallBudget'),
-  ]);
+  const [{ createSlackUserClient }, { SlackWebApiAssistantBackend }, { createSlackAssistantBudgets }] =
+    await Promise.all([import('./slackUserClient'), import('./webApiBackend'), import('./slackCallBudget')]);
   return new SlackWebApiAssistantBackend(
     createSlackUserClient(token),
-    link.installation ? createSlackCallBudget(link.installation) : undefined
+    link.installation ? createSlackAssistantBudgets(link.installation) : undefined
   );
 }

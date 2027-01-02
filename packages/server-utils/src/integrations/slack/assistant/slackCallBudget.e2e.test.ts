@@ -19,7 +19,7 @@ vi.mock('./slackUserLink', () => ({
 }));
 vi.mock('../../../security/tokenEncryption', () => ({ decryptToken: (value: string) => value }));
 
-const { createSlackCallBudget } = await import('./slackCallBudget');
+const { createSlackAssistantBudgets, createSlackCallBudget } = await import('./slackCallBudget');
 const { readRecentSlackMessages } = await import('./recentMessages');
 
 const MINUTE = 60_000;
@@ -85,6 +85,28 @@ describe('the shared Slack call budget', () => {
     expect(await budget.take('assistant')).toMatchObject({ granted: false, paused: false });
     const other = createSlackCallBudget({ slackAppId: 'A1', slackTeamId: 'T2' });
     expect(await other.take('assistant')).toEqual({ granted: true });
+  });
+
+  it('keeps a pause and a count per read method, seen by every process', async () => {
+    // Separate budget objects share nothing but the store, as separate processes do.
+    const budgets = (now: number, appHome: 'own' | 'other' = 'own', slackTeamId = 'T1') =>
+      createSlackAssistantBudgets(
+        { slackAppId: 'A1', slackTeamId, appHome },
+        { clock: () => new Date(now), random: () => 0 }
+      );
+    await budgets(START).history.recordRateLimit(30);
+    expect(await budgets(START + 29_000).history.take('assistant')).toMatchObject({ granted: false, paused: true });
+    expect(await budgets(START + 29_000).replies.take('assistant')).toEqual({ granted: true });
+    expect(await budgets(START + 29_000).search.take('assistant')).toEqual({ granted: true });
+    expect(await budgets(START + 31_000).history.take('assistant')).toEqual({ granted: true });
+
+    expect(await budgets(START, 'other', 'T2').replies.take('assistant')).toEqual({ granted: true });
+    expect(await budgets(START + 64_000, 'other', 'T2').replies.take('assistant')).toMatchObject({
+      granted: false,
+      paused: false,
+    });
+    expect(await budgets(START + 64_000, 'other', 'T2').history.take('assistant')).toEqual({ granted: true });
+    expect(await budgets(START + 66_000, 'other', 'T2').replies.take('assistant')).toEqual({ granted: true });
   });
 
   it('stores ids and times only', async () => {

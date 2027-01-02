@@ -2,19 +2,32 @@ import { User } from '@bike4mind/database/auth';
 import { orgSlackWorkspaceRepository, slackDevWorkspaceRepository } from '@bike4mind/database/infra';
 import { resolveSlackConnectionStatus, type SlackConnectionStatus } from '@bike4mind/common/slack/userLink';
 
-type InstalledWorkspace = { name: string | null; slackAppId: string };
+type InstalledWorkspace = { name: string | null; slackAppId: string; appHome: SlackAppHome };
 
 async function findInstalledWorkspace(slackTeamId: string | undefined): Promise<InstalledWorkspace | null> {
   if (!slackTeamId) return null;
   const systemWorkspace = await slackDevWorkspaceRepository.findBySlackTeamId(slackTeamId);
-  if (systemWorkspace) return { name: systemWorkspace.name ?? null, slackAppId: systemWorkspace.slackAppId };
+  if (systemWorkspace) {
+    return { name: systemWorkspace.name ?? null, slackAppId: systemWorkspace.slackAppId, appHome: 'own' };
+  }
   const orgWorkspace = await orgSlackWorkspaceRepository.findBySlackTeamId(slackTeamId);
-  if (orgWorkspace) return { name: orgWorkspace.slackTeamName ?? null, slackAppId: orgWorkspace.slackAppId };
+  if (orgWorkspace) {
+    return { name: orgWorkspace.slackTeamName ?? null, slackAppId: orgWorkspace.slackAppId, appHome: 'other' };
+  }
   return null;
 }
 
+/**
+ * Whether the app is installed in the workspace it was created in (`own`: a Slack app an admin made
+ * for that workspace) or in another one (`other`: an organization connecting the deployment's app).
+ * Slack gives the second kind much lower read limits unless the app is in its Marketplace.
+ * Slack does not tell us where an app was created, so this is inferred from which record holds the
+ * workspace. A wrong guess still stops at Slack's own rate limit.
+ */
+export type SlackAppHome = 'own' | 'other';
+
 /** Slack counts API calls per app per workspace, whichever person's token makes them. */
-export type SlackInstallation = { slackAppId: string; slackTeamId: string };
+export type SlackInstallation = { slackAppId: string; slackTeamId: string; appHome: SlackAppHome };
 
 export type SlackUserLink = {
   status: SlackConnectionStatus;
@@ -55,7 +68,7 @@ export async function loadSlackUserLink(userId: string): Promise<SlackUserLink> 
     encryptedUserToken: status === 'connected' ? (slackSettings?.slackUserToken ?? null) : null,
     installation:
       status === 'connected' && workspace?.slackAppId && slackTeamId
-        ? { slackAppId: workspace.slackAppId, slackTeamId }
+        ? { slackAppId: workspace.slackAppId, slackTeamId, appHome: workspace.appHome }
         : null,
     workspaceDomain: slackSettings?.slackTeamDomain ?? null,
     displayName: slackSettings?.slackDisplayName ?? null,

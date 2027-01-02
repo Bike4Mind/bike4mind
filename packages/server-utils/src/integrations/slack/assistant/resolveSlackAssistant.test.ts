@@ -54,7 +54,7 @@ describe('resolveSlackAssistant', () => {
       status: 'connected',
       workspaceName: 'Acme',
       encryptedUserToken: 'xoxp-test',
-      installation: { slackAppId: 'A1', slackTeamId: 'T1' },
+      installation: { slackAppId: 'A1', slackTeamId: 'T1', appHome: 'own' },
     });
     takeFromCallBudget.mockResolvedValue({ granted: false, paused: false, retryAt: new Date() });
     const backend = await resolveSlackAssistant({ userId: 'u1', authOrigin: 'session', slackUserId: 'U1' });

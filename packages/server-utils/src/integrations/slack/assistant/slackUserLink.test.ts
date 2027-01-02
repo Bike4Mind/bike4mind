@@ -25,18 +25,28 @@ beforeEach(() => {
 
 describe('loadSlackUserLink', () => {
   it.each([
-    ['system', () => findSystem.mockResolvedValue({ name: 'Acme', slackAppId: 'A1' })],
-    ['organization', () => findOrg.mockResolvedValue({ slackTeamName: 'Acme', slackAppId: 'A1' })],
-  ])('names the app and workspace of a connected link (%s install)', async (_kind, install) => {
+    ['system', 'own', () => findSystem.mockResolvedValue({ name: 'Acme', slackAppId: 'A1' })],
+    ['organization', 'other', () => findOrg.mockResolvedValue({ slackTeamName: 'Acme', slackAppId: 'A1' })],
+  ])('names the app and workspace of a connected link (%s install)', async (_kind, appHome, install) => {
     install();
     expect(await loadSlackUserLink('u1')).toEqual({
       status: 'connected',
       workspaceName: 'Acme',
       encryptedUserToken: 'sealed',
-      installation: { slackAppId: 'A1', slackTeamId: 'T1' },
+      installation: { slackAppId: 'A1', slackTeamId: 'T1', appHome },
       workspaceDomain: null,
       displayName: null,
       linkedAt: null,
+    });
+  });
+
+  it("prefers the workspace's own app when an organization connected the same workspace", async () => {
+    findSystem.mockResolvedValue({ name: 'Acme', slackAppId: 'A1' });
+    findOrg.mockResolvedValue({ slackTeamName: 'Acme', slackAppId: 'A2' });
+    expect((await loadSlackUserLink('u1')).installation).toEqual({
+      slackAppId: 'A1',
+      slackTeamId: 'T1',
+      appHome: 'own',
     });
   });
 
