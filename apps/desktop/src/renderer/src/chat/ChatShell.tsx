@@ -626,7 +626,9 @@ export function ChatShell({
   const [importState] = useClaudeImport();
   const webSyncOn = !!importState?.signedIn && importState.web.settings.enabled;
   const projectsOn = webSyncOn && mode === 'chat';
-  const webProjectsState = useWebProjects(projectsOn);
+  // The Agents board lists web chats whichever mode it was opened from.
+  const projectCatalogOn = projectsOn || (webSyncOn && place === 'agents');
+  const webProjectsState = useWebProjects(projectCatalogOn);
   const [projectReveal, setProjectReveal] = useState<{ sessionId: string; at: number } | undefined>(undefined);
   const draftMayStartOnWeb =
     !!draftSession && activeHost === LOCAL_HOST_ID && webSyncOn && draftCanStartOnWeb(draftSession);
@@ -687,7 +689,7 @@ export function ChatShell({
     () => needsYouBadgeCount(statuses, sessions, unreadReplies),
     [statuses, sessions, unreadReplies]
   );
-  const boardProjects = projectsOn && webProjectsState.status === 'ready' ? webProjectsState.projects : undefined;
+  const boardProjects = projectCatalogOn && webProjectsState.status === 'ready' ? webProjectsState.projects : undefined;
   const board = useMemo(
     () => agentsBoard(sessions, statuses, unreadReplies, backgroundJobs, boardProjects),
     [sessions, statuses, unreadReplies, backgroundJobs, boardProjects]

@@ -417,6 +417,34 @@ describe('places on the rail', () => {
     expect(find('agents-place-empty')).not.toBeNull();
   });
 
+  it.each(['chat', 'code'] as const)('keeps a web chat under its project when Agents opens from %s', async from => {
+    const importOrigin = { kind: 'b4m-web' as const, sourceId: 'nb1', importedAt: 'x', sourceUpdatedAt: 'x' };
+    listed = SESSIONS.map(session => (session.id === 'c2' ? { ...session, importOrigin } : session));
+    statusSnapshot = [{ sessionId: 'c2', status: 'processing' }];
+    Object.assign(window.b4m, {
+      claudeImport: quietBridge({
+        getState: async () => ({
+          signedIn: true,
+          hints: { dismissed: [], codeSessions: null, webNotebooks: null },
+          code: { settings: { enabled: false } },
+          web: { settings: { enabled: true } },
+        }),
+      }),
+      webProjects: quietBridge({
+        getState: async () => ({
+          status: 'ready',
+          projects: [{ id: 'p1', name: 'Launch plan', sessionIds: ['nb1'] }],
+        }),
+      }),
+    });
+    await mount({ place: from });
+    expect(el(`place-rail-${from}-btn`).getAttribute('aria-current')).toBe('page');
+
+    await act(async () => el('place-rail-agents-btn').click());
+    expect(el('agents-place-group-running').textContent).toContain('Beta chat');
+    expect(el('agents-place-project').textContent).toContain('Launch plan');
+  });
+
   it('marks only Finished sessions as read and stays on the Agents board', async () => {
     listed = SESSIONS.map(session => (session.id === 'k1' ? { ...session, lastOutcome: 'failed' } : session));
     statusSnapshot = [
