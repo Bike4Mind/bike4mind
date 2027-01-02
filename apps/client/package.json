@@ -211,6 +211,7 @@
   },
   "devDependencies": {
     "@bike4mind/typescript-config": "workspace:*",
+    "@opennextjs/aws": "4.2.2",
     "@playwright/test": "^1.65.0",
     "@serwist/turbopack": "9.5.3",
     "@tanstack/react-query-devtools": "^5.108.9",

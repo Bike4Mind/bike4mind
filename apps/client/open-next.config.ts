@@ -1,7 +1,9 @@
-// Read by the OpenNext build that sst.aws.Nextjs runs (infra/web.ts). Kept a plain object with no
-// @opennextjs/aws type import: that package is fetched by npx at deploy time, not installed here.
 const config = {
-  default: {},
+  default: {
+    override: {
+      wrapper: () => import('./open-next/requestBudgetWrapper.mjs').then(module => module.default),
+    },
+  },
   imageOptimization: {
     // OpenNext's default sharp install passes --arch but not --cpu, and npm picks sharp >=0.33's native
     // @img/sharp-<os>-<cpu> package by --cpu. On an x64 deploy runner that bundles the x64 binary
