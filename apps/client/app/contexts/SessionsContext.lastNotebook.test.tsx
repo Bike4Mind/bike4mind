@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { ISessionDocument } from '@bike4mind/common';
+import type { IFabFileDocument, ISessionDocument } from '@bike4mind/common';
 
 // changeSession reads the user reactively via `useUser(s => s.currentUser?.id)` and
 // `...?.lastNotebookId`, so the write only fires when this mock carries a lastNotebookId that
@@ -214,5 +214,43 @@ describe('SessionsContext - restored-layout marker when a session cannot be open
 
     expect(result.current.currentSessionId).toBe(NEW_SESSION_ID);
     expect(useSessionLayout.getState().layoutRestoredOnLoad).toBe(true);
+  });
+});
+
+describe('SessionsContext - file preview on session switch', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.updateUserToServer.mockResolvedValue({});
+  });
+
+  afterEach(() => {
+    useSessionLayout.setState({ previewFile: null, citedPassage: null });
+  });
+
+  // No viewer is mounted here, as when it is closed or the chat is docked.
+  it('drops the preview and cited passage of the notebook being left', async () => {
+    useSessionLayout.setState({
+      previewFile: { id: 'file-1' } as IFabFileDocument,
+      citedPassage: { fileId: 'file-1', chunkId: 'chunk-1', passage: 'text' },
+    });
+    const { result } = renderSessions();
+
+    await act(async () => {
+      await result.current.changeSession(NEW_SESSION_ID);
+    });
+
+    expect(useSessionLayout.getState().previewFile).toBeNull();
+    expect(useSessionLayout.getState().citedPassage).toBeNull();
+  });
+
+  // A new chat gets its saved id this way while its viewer is open.
+  it('keeps the preview when only the session id is replaced', () => {
+    const previewFile = { id: 'file-1' } as IFabFileDocument;
+    useSessionLayout.setState({ previewFile });
+    const { result } = renderSessions();
+
+    act(() => result.current.setCurrentSessionId(NEW_SESSION_ID));
+
+    expect(useSessionLayout.getState().previewFile).toBe(previewFile);
   });
 });
