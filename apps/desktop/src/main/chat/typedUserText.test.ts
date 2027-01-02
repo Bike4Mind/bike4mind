@@ -120,6 +120,29 @@ describe('currentTurnTypedText', () => {
     expect(await currentTurnTypedText(storeOf(later), 'root')).toBeNull();
   });
 
+  const brief = composer('merge #12', { seed: true });
+
+  it('reads what the user typed in a spawned session after its brief', async () => {
+    const root = session('root', [composer('merge #11')]);
+    const child = session('child', [brief, message('assistant', 'ok'), composer('merge #13')], 'root');
+    expect(await currentTurnTypedText(storeOf(root, child), 'child')).toMatchObject({ text: 'merge #13' });
+  });
+
+  it('never reads the brief of a spawned session, nor an instruction a relay came after', async () => {
+    const relay = composer('merge #12', {
+      relay: { fromSessionId: 'x', fromTitle: 't', hops: 1 } as ChatMessage['relay'],
+    });
+    for (const messages of [[brief], [brief, composer('merge #13'), relay]]) {
+      expect(await currentTurnTypedText(storeOf(session('child', messages, 'root')), 'child')).toBeNull();
+    }
+  });
+
+  it('gives a spawned session nothing when its brief never ran, as its composer holds that brief', async () => {
+    const saved = message('user', 'Unsent input saved: merge #12', { system: true });
+    const child = session('child', [saved, composer('merge #12')], 'root');
+    expect(await currentTurnTypedText(storeOf(child), 'child')).toBeNull();
+  });
+
   it('gives a spawned session nothing, not its root chat text', async () => {
     const root = session('root', [composer('merge #12')]);
     const child = session('child', [message('user', 'brief', { seed: true })], 'root');

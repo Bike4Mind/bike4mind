@@ -220,19 +220,26 @@ first decider with an answer wins.
      part, where a force-push's stop sits), and every other part takes its own rules, allowances and
      mode as it would alone; or
    - for a single `pr-merge` only, in Approve for me or Full access, the message that opened the
-     running turn was typed by the user in this chat and has a sentence of one fixed shape (an optional
+     running turn was typed by the user in this session and has a sentence of one fixed shape (an optional
      lead-in such as "ok" or "can you", the merge verb, one target and an optional short tail such as
      "now"), where the target is this PR's number or URL, or "it" / "this PR" for the PR the app tracks
-     for the chat, with no negation, condition or question; the message must say only that: every other
+     for the chat, with no negation, condition or question. The sentence may instead name several PRs
+     ("merge #12, #13 and #14", "merge PRs 12 and 13"), joined only by commas and "and": a range,
+     an exception, "it" in the list, a bare number without "PRs", a URL of another repository or a
+     request to delete the branch makes the whole message ask. The message must say only that: every other
      sentence, before or after it, is a closer from a fixed list ("thanks", "cheers", "lgtm", ...) as
      written; a single line break does not end a sentence
      (step `instructed`). The merge must be the whole call (an assignment alone counts as a part), run in the chat's folder and its github.com
      repository, where `gh` given no `--repo` picks `origin` (`writesOwnRepository`), with no change
      to the repository's git config and no PR bound for the chat after the message was typed
      (`ChatService.chatPlace`); `--delete-branch` only when the message asks to delete the branch.
-     Each PR runs once per message. Relay, automatic, loop,
-     skill and seed turns, earlier turns and sub-agents carry no instruction. A force-push is never
-     covered by an instruction.
+     Each named PR is its own call and runs once per message. Relay, automatic, loop, skill and seed
+     turns and earlier turns carry no instruction, and neither does a suggested next prompt sent
+     unedited (`ChatService.offeredSuggestions`, kept in memory per session; typing the same words asks too). A sub-agent's session reads only what the user typed
+     in that session, never its brief or the root chat's text; if its brief was never stored as a turn,
+     the brief is handed back to that composer, so nothing sent there counts
+     (`typedUserText.ts` `currentTurnTypedText`). A message still being accepted, waiting in the queue, or promoted
+     with "send now", already ends the instruction. A force-push is never covered by an instruction.
    The repeat-call guard still asks first, a deny or ask rule on any part still wins, and every other
    effect of the call is decided as usual.
    `irreversible` and `refused` are never covered. The log records `{kind:'instructed', targets,

@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
+import { ChatModels } from '@bike4mind/common';
 import type { ChatApprovalMode, ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { ChatService } from './ChatService';
+import { MessageQueue } from './MessageQueue';
 import { SessionStore } from './SessionStore';
 import type { ApprovalLogEntry } from './permissions/ApprovalLog';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule } from './permissions/rules';
@@ -29,6 +31,8 @@ const MERGE = 'gh pr merge 12 --squash';
 const INSTRUCTED = 'merge #12';
 const KEY = 'pr-merge:acme/app#12';
 const PULL_URL = 'https://github.com/acme/app/pull/12';
+const MERGE_13 = 'gh pr merge 13 --squash';
+const LIST = 'merge #12 and #13';
 const FORCE_PUSH = 'git push --force origin main';
 
 function frame(payload: unknown): string {
@@ -53,8 +57,11 @@ describe('ChatService stated consent', () => {
   let rules: PermissionRuleSet;
   let logged: ApprovalLogEntry[];
   let runShell: MockInstance<typeof bashExecute.run>;
+  let queue: MessageQueue;
   let trackedPr: string | null;
   let trackedBoundAt: string;
+  /** Awaited by the last read before a floor call is decided, so a test can act while the call is being checked. */
+  let whileChecking: () => Promise<void>;
 
   beforeEach(async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-consent-')));
@@ -63,6 +70,7 @@ describe('ChatService stated consent', () => {
     execFileSync('git', ['-C', root, 'remote', 'add', 'origin', 'https://github.com/acme/app.git']);
     trackedPr = null;
     trackedBoundAt = new Date(0).toISOString();
+    whileChecking = async () => {};
     rules = new PermissionRuleSet([]);
     logged = [];
     events = [];
@@ -75,8 +83,10 @@ describe('ChatService stated consent', () => {
       return Promise.resolve({ data: stream, status: 200 });
     });
     store = new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-consent-sessions-')), 'test-model');
+    queue = new MessageQueue(() => undefined);
     service = new ChatService({
       store,
+      queue,
       access: { list: async () => [root] } as unknown as AccessStore,
       approvals: new ApprovalGate(),
       permissions: { rulesFor: async () => rules, rememberAllows: async () => undefined, invalidate: vi.fn() },
@@ -96,7 +106,10 @@ describe('ChatService stated consent', () => {
       getEnvironmentUrl: () => 'http://localhost:3000',
       emit: event => events.push(event),
       shellSandbox: async () => false,
-      pullRequestOf: async () => (trackedPr ? { url: trackedPr, role: 'author', boundAt: trackedBoundAt } : null),
+      pullRequestOf: async () => {
+        await whileChecking();
+        return trackedPr ? { url: trackedPr, role: 'author', boundAt: trackedBoundAt } : null;
+      },
     });
   });
 
@@ -326,6 +339,231 @@ describe('ChatService stated consent', () => {
     await ask('auto', 'force-push main to origin', { c1: FORCE_PUSH });
     await expectCard('c1');
     expect(runShell).not.toHaveBeenCalled();
+  });
+
+  const idle = (id: string) => vi.waitUntil(() => !service.isSessionBusy(id), { timeout: 5000, interval: 5 });
+
+  /** Ends the running reply with no further tool call. */
+  async function finish(id: string, stream: number): Promise<void> {
+    (await awaitStream(stream)).write(frame('[DONE]'));
+    await idle(id);
+  }
+
+  const type = (id: string, text: string) => service.send(id, text, [], { typedText: text });
+
+  it('runs each PR of a typed list once, and asks for a repeat and for one not named', async () => {
+    await ask('auto', LIST);
+    await awaitCall('c1', 'done');
+    useShell(await awaitStream(1), { c2: MERGE_13 });
+    const second = await awaitCall('c2', 'done');
+    expect(second.approval?.decidedBy).toMatchObject({ kind: 'instructed', targets: ['pr-merge:acme/app#13'] });
+    useShell(await awaitStream(2), { c3: MERGE, c4: 'gh pr merge 14 --squash' });
+    await expectCard('c3');
+    await expectCard('c4');
+    expect(calls('c1', 'awaiting-approval').length + calls('c2', 'awaiting-approval').length).toBe(0);
+    expect(runShell).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks for the rest of a list once the user has sent a newer message', async () => {
+    const id = await open('auto');
+    await type(id, LIST);
+    useShell(await awaitStream(0), { c1: MERGE });
+    await awaitCall('c1', 'done');
+    await finish(id, 1);
+    await type(id, 'stop, leave the other one');
+    useShell(await awaitStream(2), { c2: MERGE_13 });
+    await expectCard('c2');
+    expect(runShell).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for the rest of a list while a newer message is still waiting in the queue', async () => {
+    const id = await open('auto');
+    await type(id, LIST);
+    useShell(await awaitStream(0), { c1: MERGE });
+    await awaitCall('c1', 'done');
+    // The next request is already out, so nothing takes the message before its call is decided.
+    const next = await awaitStream(1);
+    expect(await type(id, 'stop, leave the other one')).toMatchObject({ queued: true });
+    useShell(next, { c2: MERGE_13 });
+    await expectCard('c2');
+    expect(queue.list(id)).toHaveLength(1);
+    expect(runShell).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for the rest of a list while a newer message is still being accepted', async () => {
+    const id = await open('auto');
+    await type(id, LIST);
+    useShell(await awaitStream(0), { c1: MERGE });
+    await awaitCall('c1', 'done');
+    const next = await awaitStream(1);
+    let release = () => {};
+    const held = new Promise<void>(resolve => (release = resolve));
+    const read = store.get.bind(store);
+    const get = vi.spyOn(store, 'get').mockImplementationOnce(async sessionId => {
+      await held;
+      return read(sessionId);
+    });
+    const sent = type(id, 'stop, leave the other one');
+    await vi.waitUntil(() => get.mock.calls.length > 0, { timeout: 5000, interval: 5 });
+    expect(queue.list(id)).toHaveLength(0);
+    useShell(next, { c2: MERGE_13 });
+    await expectCard('c2');
+    release();
+    await sent;
+    expect(runShell).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks when a newer message is sent while the call is being checked', async () => {
+    const id = await open('auto');
+    whileChecking = async () => {
+      expect(await type(id, 'stop')).toMatchObject({ queued: true });
+    };
+    await type(id, INSTRUCTED);
+    useShell(await awaitStream(0), { c1: MERGE });
+    await expectCard('c1');
+    expect(runShell).not.toHaveBeenCalled();
+  });
+
+  // Full access, because in Approve for me the interrupted turn alone already stops the call.
+  it('does not run a merge in Full access once "send now" interrupts its check', async () => {
+    const id = await open('full');
+    whileChecking = async () => {
+      await type(id, 'stop');
+      service.sendQueuedNow(id, queue.list(id)[0].id);
+      expect(queue.list(id)).toHaveLength(0);
+    };
+    await type(id, INSTRUCTED);
+    useShell(await awaitStream(0), { c1: MERGE });
+    // The promoted message's own turn starts only once the interrupted one has settled.
+    await awaitStream(1);
+    expect(runShell).not.toHaveBeenCalled();
+  });
+
+  /** Ends the running reply with prose, which a suggestion needs, then has the small model suggest `text`. */
+  async function suggestAfter(id: string, stream: number, text: string): Promise<void> {
+    (await awaitStream(stream)).write(frame({ type: 'content', text: 'Both are green.' }));
+    await finish(id, stream);
+    vi.spyOn(service, 'listModels').mockResolvedValue({
+      models: [{ id: ChatModels.CLAUDE_4_5_HAIKU, name: 'Haiku' }],
+    } as unknown as Awaited<ReturnType<ChatService['listModels']>>);
+    const suggested = service.suggestNextPrompt(id);
+    const reply = await awaitStream(stream + 1);
+    reply.write(frame({ type: 'content', text }));
+    reply.write(frame('[DONE]'));
+    expect(await suggested).toBe(text);
+  }
+
+  describe('a suggested next prompt', () => {
+    it.each(['Merge PR 12', 'Merge PRs 12 and 13'])('asks when %s was suggested and sent unedited', async said => {
+      const id = await open('auto');
+      await type(id, 'look at the open pull requests');
+      await suggestAfter(id, 0, said);
+      await type(id, said);
+      useShell(await awaitStream(2), { c1: MERGE });
+      await expectCard('c1');
+      expect(runShell).not.toHaveBeenCalled();
+    });
+
+    it('asks for an earlier suggestion too, not only the latest', async () => {
+      const id = await open('auto');
+      await type(id, 'look at the open pull requests');
+      await suggestAfter(id, 0, 'Merge PR 12');
+      await type(id, 'not yet');
+      await suggestAfter(id, 2, 'Show me the diff');
+      await type(id, 'Merge PR 12');
+      useShell(await awaitStream(4), { c1: MERGE });
+      await expectCard('c1');
+      expect(runShell).not.toHaveBeenCalled();
+    });
+
+    it('asks when the suggestion was joined with another message in the queue', async () => {
+      const id = await open('auto');
+      await type(id, 'look at the open pull requests');
+      await suggestAfter(id, 0, 'Merge PR 12');
+      await type(id, 'show me the diff');
+      const running = await awaitStream(2);
+      await type(id, 'Merge PR 12');
+      await type(id, 'please');
+      running.write(frame('[DONE]'));
+      useShell(await awaitStream(3), { c1: MERGE });
+      await expectCard('c1');
+      expect(runShell).not.toHaveBeenCalled();
+    });
+
+    it.each(['Merge PRs 12 and 13', 'Merge PR 12 now'])(
+      'runs %s when only something else was suggested',
+      async said => {
+        const id = await open('auto');
+        await type(id, 'look at the open pull requests');
+        await suggestAfter(id, 0, 'Merge PR 12');
+        await type(id, said);
+        useShell(await awaitStream(2), { c1: MERGE });
+        expect((await awaitCall('c1', 'done')).approval?.decidedBy).toMatchObject({
+          kind: 'instructed',
+          targets: [KEY],
+        });
+      }
+    );
+
+    it('is forgotten with its chat', async () => {
+      const id = await open('auto');
+      await type(id, 'look at the open pull requests');
+      await suggestAfter(id, 0, 'Merge PR 12');
+      const { offeredSuggestions } = service as unknown as { offeredSuggestions: Map<string, Set<string>> };
+      expect(offeredSuggestions.has(id)).toBe(true);
+      await service.deleteSession(id);
+      expect(offeredSuggestions.has(id)).toBe(false);
+    });
+  });
+
+  describe('in a sub-session', () => {
+    async function openChild(): Promise<string> {
+      const parent = await store.get(await open('auto'));
+      if (!parent) throw new Error('no parent session');
+      const child = await store.create('test-model', {
+        project: parent.project,
+        approvalMode: 'auto',
+        origin: { parentSessionId: parent.id, depth: 1, seedPrompt: INSTRUCTED },
+      });
+      return child.id;
+    }
+
+    it('runs an instruction the user typed there', async () => {
+      const id = await openChild();
+      await service.send(id, 'look at the open pull requests', [], { spawnSeed: true });
+      await finish(id, 0);
+      await type(id, INSTRUCTED);
+      useShell(await awaitStream(1), { c1: MERGE });
+      const done = await awaitCall('c1', 'done');
+      expect(done.approval?.decidedBy).toMatchObject({ kind: 'instructed', targets: [KEY] });
+      expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+    });
+
+    it('asks when a suggested next prompt is sent there unedited', async () => {
+      const id = await openChild();
+      await service.send(id, 'look at the open pull requests', [], { spawnSeed: true });
+      await suggestAfter(id, 0, 'Merge PRs 12 and 13');
+      await type(id, 'Merge PRs 12 and 13');
+      useShell(await awaitStream(2), { c1: MERGE });
+      await expectCard('c1');
+      expect(runShell).not.toHaveBeenCalled();
+    });
+
+    it('asks when only the brief says to merge', async () => {
+      const id = await openChild();
+      await service.send(id, INSTRUCTED, [], { spawnSeed: true, typedText: INSTRUCTED });
+      useShell(await awaitStream(0), { c1: MERGE });
+      await expectCard('c1');
+      expect(runShell).not.toHaveBeenCalled();
+    });
+
+    it('asks when a brief that never ran is sent from the composer it was handed back to', async () => {
+      const id = await openChild();
+      await type(id, INSTRUCTED);
+      useShell(await awaitStream(0), { c1: MERGE });
+      await expectCard('c1');
+      expect(runShell).not.toHaveBeenCalled();
+    });
   });
 
   it.each([

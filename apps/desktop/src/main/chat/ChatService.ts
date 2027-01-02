@@ -1146,6 +1146,11 @@ export class ChatService {
    * (permissions/statedConsent.ts). One instruction runs each target once; a repeat asks.
    */
   private readonly spentInstructions = new Map<string, { messageId: string; targets: Set<string> }>();
+  /**
+   * Per session: every next prompt suggested to the composer. A model wrote them, so a message sent with one
+   * unedited is not marked as typed. All are kept, as an old one can come back from the queue or the input history.
+   */
+  private readonly offeredSuggestions = new Map<string, Set<string>>();
   private readonly loops = new LoopScheduler(
     id => this.hasTurnInFlight(id) || this.queuedMessages(id).length > 0,
     (id, state) => this.deps.loopChanged?.(id, state)
@@ -4214,6 +4219,8 @@ export class ChatService {
       .catch(error => this.deps.logger.warn(`BROWSER: could not clear the browser profile: ${String(error)}`));
     await this.deps.attachments?.deleteSession(sessionId);
     this.spentInstructions.delete(sessionId);
+    this.cancelSuggestion(sessionId);
+    this.offeredSuggestions.delete(sessionId);
     for (const key of [...this.webFileIds.keys()]) {
       if (key.startsWith(`${sessionId}:`)) this.webFileIds.delete(key);
     }
@@ -5184,6 +5191,8 @@ export class ChatService {
       !!typedText &&
       // Every typed line is part of what is stored, so a claim of text the message does not carry marks nothing.
       typedText.split('\n').every(line => content.includes(line)) &&
+      // Per line, because the queue joins the messages waiting in it.
+      !typedText.split('\n').some(line => this.offeredSuggestions.get(sessionId)?.has(line.trim())) &&
       !released?.relay &&
       !released?.automatic &&
       !options.spawnSeed &&
@@ -10749,6 +10758,11 @@ export class ChatService {
       const spent = this.spentInstructions.get(sessionId);
       return spent && turn && spent.messageId === turn.messageId ? spent.targets : new Set();
     };
+    // A newer message ends an instruction, and one still being accepted or waiting is not stored yet. Read inside
+    // the decision, with no await before spendInstruction, so one sent while the call was being checked counts too.
+    // The send that opened this turn has already left `sending`: it settles as soon as the reply starts.
+    const newerMessageWaits = (): boolean =>
+      this.sending.has(sessionId) || this.promoted.has(sessionId) || this.queuedMessages(sessionId).length > 0;
     const decideIn = (
       mode: ChatApprovalMode,
       currentRules: PermissionRuleSet | undefined,
@@ -10766,7 +10780,7 @@ export class ChatService {
         sessionId,
         optionIds: runnable.map(option => option.id),
         allowRules: !linkedShell,
-        turn,
+        turn: newerMessageWaits() ? null : turn,
         spentTargets: spentTargets(),
         place,
       });
@@ -11900,7 +11914,12 @@ export class ChatService {
       // text has to be dropped explicitly rather than sanitized into a hint nobody wants.
       if (controller.signal.aborted) return null;
 
-      return sanitizeSuggestion(answer);
+      const suggestion = sanitizeSuggestion(answer);
+      if (suggestion) {
+        const offered = this.offeredSuggestions.get(sessionId) ?? new Set<string>();
+        this.offeredSuggestions.set(sessionId, offered.add(suggestion));
+      }
+      return suggestion;
     } catch (err) {
       this.deps.logger.debug(
         `CHAT: no next-prompt guess for ${sessionId}: ${err instanceof Error ? err.message : 'unknown'}`
