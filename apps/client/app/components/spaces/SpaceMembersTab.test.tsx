@@ -1,16 +1,18 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { SpaceDetail, SpacePerson } from '@client/app/hooks/data/spaces';
+
+const h = vi.hoisted(() => ({ confirm: vi.fn() }));
 
 vi.mock('@client/app/hooks/data/spaces', () => ({
   useRemoveSpaceMember: () => ({ mutateAsync: vi.fn() }),
   useSetSpaceMemberRole: () => ({ mutate: vi.fn() }),
   useTransferSpaceOwnership: () => ({ mutateAsync: vi.fn() }),
 }));
-vi.mock('@client/app/hooks/useConfirmation', () => ({ useConfirmation: () => vi.fn() }));
+vi.mock('@client/app/hooks/useConfirmation', () => ({ useConfirmation: () => h.confirm }));
 
 import SpaceMembersTab from './SpaceMembersTab';
 
@@ -83,6 +85,17 @@ describe('SpaceMembersTab roster', () => {
     expect(screen.queryByTestId('space-member-remove-o')).not.toBeInTheDocument();
     expect(screen.queryByTestId('space-member-role-m')).not.toBeInTheDocument();
     expect(screen.queryByTestId('space-member-transfer-a')).not.toBeInTheDocument();
+  });
+
+  it('says removal also loses what was shared with the Space', () => {
+    renderTab(space('owner', true), 'o');
+    fireEvent.click(screen.getByTestId('space-member-remove-m'));
+    expect(h.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        description:
+          'user-m will lose access to this space and anything shared with it, including notebooks, agents and data lakes.',
+      })
+    );
   });
 
   it('offers a plain member no management controls', () => {

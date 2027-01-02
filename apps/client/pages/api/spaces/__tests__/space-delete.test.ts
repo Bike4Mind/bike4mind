@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
   withdrawSpaceListings: vi.fn(),
   removeAllForPrincipal: vi.fn(),
+  removeSessionShares: vi.fn(),
+  removeAgentShares: vi.fn(),
   rescope: vi.fn(),
   txRuns: 0,
   inTx: false,
@@ -39,6 +41,8 @@ vi.mock('@bike4mind/database', () => ({
   orgDomainClaimRepository: {},
   spaceRepository: {},
   inviteRepository: {},
+  sessionRepository: { removeSpaceShares: mocks.removeSessionShares },
+  agentRepository: { removeSpaceShares: mocks.removeAgentShares },
   withTransaction: async (fn: () => Promise<unknown>) => {
     mocks.txRuns += 1;
     mocks.inTx = true;
@@ -78,6 +82,16 @@ describe('DELETE /api/spaces/[id]', () => {
       expect(mocks.inTx).toBe(true);
       return 0;
     });
+  });
+
+  it('removes the notebook and agent shares held by the Space inside the transaction', async () => {
+    const inTx: boolean[] = [];
+    mocks.removeSessionShares.mockImplementation(async () => inTx.push(mocks.inTx));
+    mocks.removeAgentShares.mockImplementation(async () => inTx.push(mocks.inTx));
+    await callDelete(SPACE_ID.toUpperCase());
+    expect(mocks.removeSessionShares).toHaveBeenCalledWith(SPACE_ID);
+    expect(mocks.removeAgentShares).toHaveBeenCalledWith(SPACE_ID);
+    expect(inTx).toEqual([true, true]);
   });
 
   it('removes the lake grants held by the Space inside the transaction', async () => {

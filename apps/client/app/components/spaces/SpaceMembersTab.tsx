@@ -35,7 +35,7 @@ const SpaceMembersTab: React.FC<Props> = ({ space, currentUserId }) => {
   const handleRemove = (person: SpacePerson) =>
     confirm({
       title: 'Remove member',
-      description: `${personLabel(person)} will lose access to this space.`,
+      description: `${personLabel(person)} will lose access to this space and anything shared with it, including notebooks, agents and data lakes.`,
       type: 'danger',
       okLabel: 'Remove',
       onOk: async () => {

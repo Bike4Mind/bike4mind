@@ -73,7 +73,7 @@ const SpaceSettingsTab: React.FC<{ space: SpaceDetail }> = ({ space }) => {
         open={confirmingDelete}
         onClose={() => setConfirmingDelete(false)}
         title="Delete space"
-        description="This removes the space for every member. It cannot be undone."
+        description="This removes the space for every member. They lose anything shared with this space, including notebooks, agents and data lakes. It cannot be undone."
         reasonPresets={[]}
         reasonRequired={false}
         confirmLabel="Delete space"

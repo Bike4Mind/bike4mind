@@ -67,7 +67,7 @@ const SpaceDetailPage: React.FC = () => {
   const handleLeave = () =>
     confirm({
       title: 'Leave space',
-      description: `You will lose access to ${space.name}.`,
+      description: `You will lose access to ${space.name} and anything shared with this space, including notebooks, agents and data lakes.`,
       type: 'danger',
       okLabel: 'Leave',
       onOk: async () => {

@@ -644,396 +644,412 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
         sx={{
           width: '660px',
           maxWidth: '95vw',
+          maxHeight: 'calc(100dvh - 32px)',
+          display: 'flex',
+          flexDirection: 'column',
+          position: 'relative',
           boxShadow: 'lg',
           padding: '0px',
         }}
       >
-        <ModalClose />
-        <Box textAlign={'center'}>
-          <Typography id={titleId} mt={'30px'} mb={'20px'} component={'h2'} level="h4">
+        <ModalClose aria-label="Close" />
+        <Box textAlign={'center'} sx={{ flexShrink: 0, px: '48px' }}>
+          <Typography
+            id={titleId}
+            mt={'30px'}
+            mb={'20px'}
+            component={'h2'}
+            level="h4"
+            sx={{ overflowWrap: 'anywhere' }}
+          >
             Share {type === InviteType.Session ? 'Notebook' : type} - {displayName}
           </Typography>
+        </Box>
+
+        <Box data-testid="share-modal-body" sx={{ minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
           {isBulkSharing && (
-            <Typography level="body-sm" sx={{ mb: 2, px: 2, color: 'text.secondary' }}>
+            <Typography level="body-sm" textAlign="center" sx={{ mb: 2, px: 2, color: 'text.secondary' }}>
               {isBulkSharingSessions ? 'Notebooks' : 'Files'}: {fileListDisplay}
             </Typography>
           )}
-        </Box>
 
-        <Tabs
-          className="share-modal-tabs"
-          value={tabIndex}
-          onChange={(_, newValue) => setTabIndex(newValue as number)}
-          aria-label="Share Modal tab"
-        >
-          <TabList
-            variant="plain"
-            sx={theme => ({
-              fontSize: 'small',
-              padding: '1em 2em',
-              borderBottom: `1px solid ${brandAlpha[600][20]}`,
-              borderColor: 'border.light',
-              boxShadow: 'unset',
-              gap: '5px',
-              [theme.breakpoints.down('sm')]: { padding: '1em' },
-            })}
+          <Tabs
+            className="share-modal-tabs"
+            value={tabIndex}
+            onChange={(_, newValue) => setTabIndex(newValue as number)}
+            aria-label="Share Modal tab"
           >
-            <Tooltip title={'By Users'}>
-              <Tab
-                className="share-modal-tab"
-                sx={theme => ({
-                  width: '33.33%',
-                  minWidth: 0,
-                  height: '35px',
-                  borderRadius: '10px',
-                  [theme.breakpoints.down('sm')]: { px: 0.5 },
-                })}
-                color="primary"
-                variant={'soft'}
-              >
-                <GroupIcon /> By Users
-              </Tab>
-            </Tooltip>
-            <Tooltip title={linkBlockedReason || 'By Link'}>
-              <Tab
-                data-testid="share-modal-link-tab"
-                sx={theme => ({
-                  width: '33.33%',
-                  minWidth: 0,
-                  borderRadius: '10px',
-                  [theme.breakpoints.down('sm')]: { px: 0.5 },
-                })}
-                color="primary"
-                variant={'soft'}
-              >
-                <ShareIcon /> By Link
-              </Tab>
-            </Tooltip>
-            <Tooltip title={'Via Email'}>
-              <Tab
-                sx={theme => ({
-                  width: '33.33%',
-                  minWidth: 0,
-                  borderRadius: '10px',
-                  [theme.breakpoints.down('sm')]: { px: 0.5 },
-                })}
-                color="primary"
-                variant={'soft'}
-              >
-                <EmailIcon /> Email
-              </Tab>
-            </Tooltip>
-          </TabList>
-
-          <Box sx={{ padding: '2em' }}>
-            {linkBlockedReason && (
-              <Typography level="body-sm" color="warning" data-testid="share-modal-policy-explanation">
-                {linkBlockedReason}
-              </Typography>
-            )}
-            {sharingPolicy && !sharingPolicy.allowExternalSharing && (
-              <Typography level="body-sm">
-                Only organization members
-                {sharingPolicy.allowedDomains.length
-                  ? ` and recipients at ${sharingPolicy.allowedDomains.join(', ')}`
-                  : ''}{' '}
-                can receive this share.
-              </Typography>
-            )}
-            <form onSubmit={handleShareSubmit}>
-              <Box sx={{ display: 'grid', gap: '1em' }}>
-                {tabIndex !== 2 && (
-                  <FormControl id="description">
-                    <FormLabel sx={labelSx} id="description-label" data-testid="share-modal-description-label">
-                      Description (Optional)
-                    </FormLabel>
-                    <Textarea
-                      className="share-modal-description"
-                      minRows={4}
-                      variant={'outlined'}
-                      name={'description'}
-                      slotProps={{
-                        textarea: {
-                          maxLength: MAX_INVITE_MESSAGE_LENGTH,
-                          'data-testid': 'share-modal-description-input',
-                        },
-                      }}
-                      placeholder={
-                        isBulkSharing
-                          ? `Description for others to understand what you are sharing (${itemCount} files)...`
-                          : 'Description for others to view to understand what you are sharing...'
-                      }
-                    />
-                  </FormControl>
-                )}
-                {(tabIndex === 0 || tabIndex === 2) && (
-                  <FormControl id="recipients">
-                    <FormLabel sx={labelSx} id="recipients-label">
-                      {tabIndex === 2 ? 'Email Recipients' : 'Recipients'}
-                    </FormLabel>
-                    <Autocomplete
-                      className="share-modal-recipients"
-                      slotProps={{
-                        wrapper: {
-                          style: {
-                            alignItems: 'flex-start',
-                          },
-                        },
-                        input: {
-                          'data-testid': 'share-modal-recipients-input',
-                        },
-                      }}
-                      sx={{ width: '100%', '--Input-minHeight': '100px' }}
-                      value={recipients.value}
-                      onChange={(_, value) => {
-                        // Filter out current user's email/username/id (only for "By Users" tab).
-                        // isSelfShareRecipient itself treats a not-yet-loaded currentUser as
-                        // "nothing to compare against" (returns false), so this never drops
-                        // every recipient just because currentUser hasn't loaded yet.
-                        if (tabIndex === 0) {
-                          const filteredValue = value.filter(
-                            recipient => !isSelfShareRecipient(recipient, currentUser)
-                          );
-                          if (filteredValue.length !== value.length) {
-                            setRecipients({ value: filteredValue, error: 'You cannot share files to yourself' });
-                          } else {
-                            setRecipients({ value: filteredValue, error: null });
-                          }
-                        } else {
-                          setRecipients({ value, error: null });
-                        }
-                      }}
-                      inputValue={currentInputValue}
-                      onInputChange={(_, newInputValue) => setCurrentInputValue(newInputValue)}
-                      error={(recipients?.error ?? '').length > 0}
-                      multiple
-                      freeSolo
-                      name={'recipients'}
-                      placeholder={
-                        tabIndex === 2
-                          ? 'Enter email addresses - press Enter to add multiple'
-                          : 'Enter email or username - press Enter to add multiple recipients'
-                      }
-                      options={[]}
-                      disableClearable={true}
-                    />
-                    <FormHelperText>
-                      <Typography level={'body-xs'} color={'danger'}>
-                        {recipients?.error ?? ''}
-                      </Typography>
-                    </FormHelperText>
-                  </FormControl>
-                )}
-                {tabIndex === 2 && (
-                  <FormControl id="emailMessage">
-                    <FormLabel sx={labelSx} id="emailMessage-label">
-                      Personal Message (Optional)
-                    </FormLabel>
-                    <Textarea
-                      className="share-modal-email-message"
-                      minRows={3}
-                      slotProps={{
-                        textarea: {
-                          maxLength: MAX_EMAIL_MESSAGE_LENGTH,
-                          'data-testid': 'share-modal-email-message-input',
-                        },
-                      }}
-                      variant={'outlined'}
-                      value={emailMessage}
-                      onChange={e => setEmailMessage(e.target.value)}
-                      placeholder="Add a personal message to include in the email..."
-                    />
-                    <FormHelperText data-testid="share-modal-email-message-count">
-                      {emailMessage.length}/{MAX_EMAIL_MESSAGE_LENGTH}
-                    </FormHelperText>
-                  </FormControl>
-                )}
-              </Box>
-
-              {isBulkSharing && completedShares > 0 && completedShares < itemCount && (
-                <Box sx={{ mt: 2 }}>
-                  <Typography level="body-sm" color="primary">
-                    Progress: {completedShares}/{itemCount} files shared
-                  </Typography>
-                </Box>
-              )}
-
-              {tabIndex === 1 && (
-                <Typography level="body-xs" data-testid="share-modal-link-access-note" sx={{ mt: '10px' }}>
-                  {/* Accepting a notebook link also grants its attached files, but only the ones the
-                      inviter holds `share` on (sharingService/accept.ts), hence "allowed to share". */}
-                  {isBulkSharingSessions ? (
-                    "Anyone with the link can open these notebooks after signing in, along with the attached files you're allowed to share. Links keep working until you turn them off from each notebook's Share menu."
-                  ) : !isBulkSharing && type === InviteType.Session ? (
-                    <>
-                      {
-                        "Anyone with the link can open this notebook after signing in, along with the attached files you're allowed to share."
-                      }{' '}
-                      {linkExpiryNote}
-                    </>
-                  ) : (
-                    <>
-                      Anyone with the link can open {isBulkSharing ? 'these items' : `this ${itemType}`} after signing
-                      in, and can share it on. {linkExpiryNote}
-                    </>
-                  )}
-                </Typography>
-              )}
-
-              {generatedLink && (
-                <Box mt={'15px'} display={'flex'} gap={'10px'} alignItems={'flex-start'}>
-                  {/* Text rather than an Input, so the whole URL wraps into view on a narrow screen. */}
-                  <Typography
-                    className="share-modal-generated-link"
-                    data-testid="share-modal-generated-link"
-                    level="body-sm"
-                    sx={theme => ({
-                      flex: 1,
-                      minWidth: 0,
-                      overflowWrap: 'anywhere',
-                      userSelect: 'all',
-                      p: '6px 10px',
-                      border: `1px solid ${theme.palette.divider}`,
-                      borderRadius: '6px',
-                    })}
-                  >
-                    {generatedLink}
-                  </Typography>
-                  <IconButton
-                    className="share-modal-copy-button"
-                    data-testid="share-modal-copy-button"
-                    aria-label="Copy link"
-                    variant={copied ? 'solid' : 'outlined'}
-                    color={copied ? 'success' : 'neutral'}
-                    onClick={() => handleCopyToClipboard(generatedLink)}
-                  >
-                    <ContentCopyIcon />
-                  </IconButton>
-                </Box>
-              )}
-
-              <Box mt={'15px'} display={'flex'} justifyContent={'flex-end'} gap={'10px'}>
-                {tabIndex === 1 && canTurnOffLinks && (
-                  <Button
-                    data-testid="share-modal-turn-off-links-button"
-                    variant={'outlined'}
-                    color={'danger'}
-                    loading={cancelInvites.isPending}
-                    onClick={handleTurnOffLinks}
-                  >
-                    Turn off links
-                  </Button>
-                )}
-                <Button
-                  className="share-modal-submit-button"
-                  data-testid="share-modal-submit-button"
-                  disabled={loading || (tabIndex === 1 && !!linkBlockedReason)}
-                  type={'submit'}
-                  sx={{ minWidth: { xs: 0, sm: '200px' }, flex: { xs: 1, sm: 'none' } }}
-                  variant={'solid'}
-                  color={'success'}
-                >
-                  {loading ? (
-                    <CircularProgress className="share-modal-loading-indicator" />
-                  ) : tabIndex === 0 ? (
-                    'Share'
-                  ) : tabIndex === 1 ? (
-                    'Generate'
-                  ) : (
-                    'Send Email'
-                  )}
-                </Button>
-              </Box>
-            </form>
-          </Box>
-        </Tabs>
-        {sharedUsers && sharedUsers.length > 0 && (tabIndex === 0 || canSetMemberRole) && !isBulkSharing && (
-          <Box>
-            <Divider>
-              <Chip
-                variant="soft"
-                size="md"
-                sx={theme => ({
-                  backgroundColor: theme.palette.notebooklist.focusedBackground,
-                  // Divider's ::before/::after bases fill the row; without this the label truncates
-                  flexShrink: 0,
-                })}
-              >
-                Shared To
-              </Chip>
-            </Divider>
-            <Box
+            <TabList
+              variant="plain"
               sx={theme => ({
-                minHeight: '1em',
-                padding: '1em',
-                margin: '1em',
-                border: `1px solid ${theme.palette.shareModal.sharedUsersBorder}`,
-                background: 'background.panel',
-                borderRadius: '10px',
+                fontSize: 'small',
+                padding: '1em 2em',
+                borderBottom: `1px solid ${brandAlpha[600][20]}`,
+                borderColor: 'border.light',
+                boxShadow: 'unset',
+                gap: '5px',
+                [theme.breakpoints.down('sm')]: { padding: '1em' },
               })}
             >
-              {sharedUsers.map(user => {
-                const chip = (
-                  <UsernameText
-                    key={user.userId}
-                    id={user.userId as string}
-                    parent={props => (
-                      <Chip
-                        variant="soft"
-                        size="md"
-                        color="primary"
-                        sx={theme => ({
-                          backgroundColor: theme.palette.notebooklist.focusedBackground,
-                          width: canSetMemberRole ? '100%' : '500px',
-                          [theme.breakpoints.down('sm')]: { width: 'auto', maxWidth: '100%' },
-                        })}
-                        endDecorator={
-                          <ChipDelete
-                            data-testid="share-modal-recipient-revoke-btn"
-                            disabled={memberMutationPending}
-                            onClick={() => handleUserDelete(user.userId as string)}
-                          />
+              <Tooltip title={'By Users'}>
+                <Tab
+                  className="share-modal-tab"
+                  sx={theme => ({
+                    width: '33.33%',
+                    minWidth: 0,
+                    height: '35px',
+                    borderRadius: '10px',
+                    [theme.breakpoints.down('sm')]: { px: 0.5 },
+                  })}
+                  color="primary"
+                  variant={'soft'}
+                >
+                  <GroupIcon /> By Users
+                </Tab>
+              </Tooltip>
+              <Tooltip title={linkBlockedReason || 'By Link'}>
+                <Tab
+                  data-testid="share-modal-link-tab"
+                  sx={theme => ({
+                    width: '33.33%',
+                    minWidth: 0,
+                    borderRadius: '10px',
+                    [theme.breakpoints.down('sm')]: { px: 0.5 },
+                  })}
+                  color="primary"
+                  variant={'soft'}
+                >
+                  <ShareIcon /> By Link
+                </Tab>
+              </Tooltip>
+              <Tooltip title={'Via Email'}>
+                <Tab
+                  sx={theme => ({
+                    width: '33.33%',
+                    minWidth: 0,
+                    borderRadius: '10px',
+                    [theme.breakpoints.down('sm')]: { px: 0.5 },
+                  })}
+                  color="primary"
+                  variant={'soft'}
+                >
+                  <EmailIcon /> Email
+                </Tab>
+              </Tooltip>
+            </TabList>
+
+            <Box sx={{ padding: '2em' }}>
+              {linkBlockedReason && (
+                <Typography level="body-sm" color="warning" data-testid="share-modal-policy-explanation">
+                  {linkBlockedReason}
+                </Typography>
+              )}
+              {sharingPolicy && !sharingPolicy.allowExternalSharing && (
+                <Typography level="body-sm">
+                  Only organization members
+                  {sharingPolicy.allowedDomains.length
+                    ? ` and recipients at ${sharingPolicy.allowedDomains.join(', ')}`
+                    : ''}{' '}
+                  can receive this share.
+                </Typography>
+              )}
+              <form onSubmit={handleShareSubmit}>
+                <Box sx={{ display: 'grid', gap: '1em' }}>
+                  {tabIndex !== 2 && (
+                    <FormControl id="description">
+                      <FormLabel sx={labelSx} id="description-label" data-testid="share-modal-description-label">
+                        Description (Optional)
+                      </FormLabel>
+                      <Textarea
+                        className="share-modal-description"
+                        minRows={4}
+                        variant={'outlined'}
+                        name={'description'}
+                        slotProps={{
+                          textarea: {
+                            maxLength: MAX_INVITE_MESSAGE_LENGTH,
+                            'data-testid': 'share-modal-description-input',
+                          },
+                        }}
+                        placeholder={
+                          isBulkSharing
+                            ? `Description for others to understand what you are sharing (${itemCount} files)...`
+                            : 'Description for others to view to understand what you are sharing...'
                         }
-                        data-testid="share-modal-recipient-chip"
-                        {...props}
                       />
-                    )}
-                    useEmail
-                    fallbackLabel="Unknown user"
-                  />
-                );
-                if (!canSetMemberRole) return chip;
-                // Outside the Chip: Joy turns off pointer events on a non-clickable chip's content.
-                return (
-                  <Box key={user.userId} sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
-                    <Box sx={{ flex: 1, minWidth: 0 }}>{chip}</Box>
-                    {!user.projectId && !user.sessionId && (
-                      <Select
-                        size="sm"
-                        variant="outlined"
-                        data-testid="share-modal-member-role-select"
-                        value={user.permissions?.includes(Permission.update) ? 'edit' : 'view'}
-                        disabled={memberMutationPending}
-                        onChange={(_, value) => value && handleMemberRoleChange(user, value === 'edit')}
-                        sx={{ minWidth: 112 }}
-                        // Joy's default popup layer sits under the modal.
-                        slotProps={{ listbox: { sx: { zIndex: 1500 } } }}
-                      >
-                        <Option value="view" data-testid="share-modal-member-role-view">
-                          Can view
-                        </Option>
-                        <Option value="edit" data-testid="share-modal-member-role-edit">
-                          Can edit
-                        </Option>
-                      </Select>
-                    )}
+                    </FormControl>
+                  )}
+                  {(tabIndex === 0 || tabIndex === 2) && (
+                    <FormControl id="recipients">
+                      <FormLabel sx={labelSx} id="recipients-label">
+                        {tabIndex === 2 ? 'Email Recipients' : 'Recipients'}
+                      </FormLabel>
+                      <Autocomplete
+                        className="share-modal-recipients"
+                        slotProps={{
+                          wrapper: {
+                            style: {
+                              alignItems: 'flex-start',
+                            },
+                          },
+                          input: {
+                            'data-testid': 'share-modal-recipients-input',
+                          },
+                        }}
+                        sx={{ width: '100%', '--Input-minHeight': '100px' }}
+                        value={recipients.value}
+                        onChange={(_, value) => {
+                          // Filter out current user's email/username/id (only for "By Users" tab).
+                          // isSelfShareRecipient itself treats a not-yet-loaded currentUser as
+                          // "nothing to compare against" (returns false), so this never drops
+                          // every recipient just because currentUser hasn't loaded yet.
+                          if (tabIndex === 0) {
+                            const filteredValue = value.filter(
+                              recipient => !isSelfShareRecipient(recipient, currentUser)
+                            );
+                            if (filteredValue.length !== value.length) {
+                              setRecipients({ value: filteredValue, error: 'You cannot share files to yourself' });
+                            } else {
+                              setRecipients({ value: filteredValue, error: null });
+                            }
+                          } else {
+                            setRecipients({ value, error: null });
+                          }
+                        }}
+                        inputValue={currentInputValue}
+                        onInputChange={(_, newInputValue) => setCurrentInputValue(newInputValue)}
+                        error={(recipients?.error ?? '').length > 0}
+                        multiple
+                        freeSolo
+                        name={'recipients'}
+                        placeholder={
+                          tabIndex === 2
+                            ? 'Enter email addresses - press Enter to add multiple'
+                            : 'Enter email or username - press Enter to add multiple recipients'
+                        }
+                        options={[]}
+                        disableClearable={true}
+                      />
+                      <FormHelperText>
+                        <Typography level={'body-xs'} color={'danger'}>
+                          {recipients?.error ?? ''}
+                        </Typography>
+                      </FormHelperText>
+                    </FormControl>
+                  )}
+                  {tabIndex === 2 && (
+                    <FormControl id="emailMessage">
+                      <FormLabel sx={labelSx} id="emailMessage-label">
+                        Personal Message (Optional)
+                      </FormLabel>
+                      <Textarea
+                        className="share-modal-email-message"
+                        minRows={3}
+                        slotProps={{
+                          textarea: {
+                            maxLength: MAX_EMAIL_MESSAGE_LENGTH,
+                            'data-testid': 'share-modal-email-message-input',
+                          },
+                        }}
+                        variant={'outlined'}
+                        value={emailMessage}
+                        onChange={e => setEmailMessage(e.target.value)}
+                        placeholder="Add a personal message to include in the email..."
+                      />
+                      <FormHelperText data-testid="share-modal-email-message-count">
+                        {emailMessage.length}/{MAX_EMAIL_MESSAGE_LENGTH}
+                      </FormHelperText>
+                    </FormControl>
+                  )}
+                </Box>
+
+                {isBulkSharing && completedShares > 0 && completedShares < itemCount && (
+                  <Box sx={{ mt: 2 }}>
+                    <Typography level="body-sm" color="primary">
+                      Progress: {completedShares}/{itemCount} files shared
+                    </Typography>
                   </Box>
-                );
-              })}
+                )}
+
+                {tabIndex === 1 && (
+                  <Typography level="body-xs" data-testid="share-modal-link-access-note" sx={{ mt: '10px' }}>
+                    {/* Accepting a notebook link also grants its attached files, but only the ones the
+                      inviter holds `share` on (sharingService/accept.ts), hence "allowed to share". */}
+                    {isBulkSharingSessions ? (
+                      "Anyone with the link can open these notebooks after signing in, along with the attached files you're allowed to share. Links keep working until you turn them off from each notebook's Share menu."
+                    ) : !isBulkSharing && type === InviteType.Session ? (
+                      <>
+                        {
+                          "Anyone with the link can open this notebook after signing in, along with the attached files you're allowed to share."
+                        }{' '}
+                        {linkExpiryNote}
+                      </>
+                    ) : (
+                      <>
+                        Anyone with the link can open {isBulkSharing ? 'these items' : `this ${itemType}`} after signing
+                        in, and can share it on. {linkExpiryNote}
+                      </>
+                    )}
+                  </Typography>
+                )}
+
+                {generatedLink && (
+                  <Box mt={'15px'} display={'flex'} gap={'10px'} alignItems={'flex-start'}>
+                    {/* Text rather than an Input, so the whole URL wraps into view on a narrow screen. */}
+                    <Typography
+                      className="share-modal-generated-link"
+                      data-testid="share-modal-generated-link"
+                      level="body-sm"
+                      sx={theme => ({
+                        flex: 1,
+                        minWidth: 0,
+                        overflowWrap: 'anywhere',
+                        userSelect: 'all',
+                        p: '6px 10px',
+                        border: `1px solid ${theme.palette.divider}`,
+                        borderRadius: '6px',
+                      })}
+                    >
+                      {generatedLink}
+                    </Typography>
+                    <IconButton
+                      className="share-modal-copy-button"
+                      data-testid="share-modal-copy-button"
+                      aria-label="Copy link"
+                      variant={copied ? 'solid' : 'outlined'}
+                      color={copied ? 'success' : 'neutral'}
+                      onClick={() => handleCopyToClipboard(generatedLink)}
+                    >
+                      <ContentCopyIcon />
+                    </IconButton>
+                  </Box>
+                )}
+
+                <Box mt={'15px'} display={'flex'} justifyContent={'flex-end'} gap={'10px'}>
+                  {tabIndex === 1 && canTurnOffLinks && (
+                    <Button
+                      data-testid="share-modal-turn-off-links-button"
+                      variant={'outlined'}
+                      color={'danger'}
+                      loading={cancelInvites.isPending}
+                      onClick={handleTurnOffLinks}
+                    >
+                      Turn off links
+                    </Button>
+                  )}
+                  <Button
+                    className="share-modal-submit-button"
+                    data-testid="share-modal-submit-button"
+                    disabled={loading || (tabIndex === 1 && !!linkBlockedReason)}
+                    type={'submit'}
+                    sx={{ minWidth: { xs: 0, sm: '200px' }, flex: { xs: 1, sm: 'none' } }}
+                    variant={'solid'}
+                    color={'success'}
+                  >
+                    {loading ? (
+                      <CircularProgress className="share-modal-loading-indicator" />
+                    ) : tabIndex === 0 ? (
+                      'Share'
+                    ) : tabIndex === 1 ? (
+                      'Generate'
+                    ) : (
+                      'Send Email'
+                    )}
+                  </Button>
+                </Box>
+              </form>
             </Box>
-          </Box>
-        )}
-        {!isBulkSharing && !!id && type === InviteType.Session && <NotebookSpaceShares sessionId={id} open={open} />}
+          </Tabs>
+          {sharedUsers && sharedUsers.length > 0 && (tabIndex === 0 || canSetMemberRole) && !isBulkSharing && (
+            <Box>
+              <Divider>
+                <Chip
+                  variant="soft"
+                  size="md"
+                  sx={theme => ({
+                    backgroundColor: theme.palette.notebooklist.focusedBackground,
+                    // Divider's ::before/::after bases fill the row; without this the label truncates
+                    flexShrink: 0,
+                  })}
+                >
+                  Shared To
+                </Chip>
+              </Divider>
+              <Box
+                sx={theme => ({
+                  minHeight: '1em',
+                  padding: '1em',
+                  margin: '1em',
+                  border: `1px solid ${theme.palette.shareModal.sharedUsersBorder}`,
+                  background: 'background.panel',
+                  borderRadius: '10px',
+                })}
+              >
+                {sharedUsers.map(user => {
+                  const chip = (
+                    <UsernameText
+                      key={user.userId}
+                      id={user.userId as string}
+                      parent={props => (
+                        <Chip
+                          variant="soft"
+                          size="md"
+                          color="primary"
+                          sx={theme => ({
+                            backgroundColor: theme.palette.notebooklist.focusedBackground,
+                            width: canSetMemberRole ? '100%' : '500px',
+                            [theme.breakpoints.down('sm')]: { width: 'auto', maxWidth: '100%' },
+                          })}
+                          endDecorator={
+                            <ChipDelete
+                              data-testid="share-modal-recipient-revoke-btn"
+                              disabled={memberMutationPending}
+                              onClick={() => handleUserDelete(user.userId as string)}
+                            />
+                          }
+                          data-testid="share-modal-recipient-chip"
+                          {...props}
+                        />
+                      )}
+                      useEmail
+                      fallbackLabel="Unknown user"
+                    />
+                  );
+                  if (!canSetMemberRole) return chip;
+                  // Outside the Chip: Joy turns off pointer events on a non-clickable chip's content.
+                  return (
+                    <Box key={user.userId} sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
+                      <Box sx={{ flex: 1, minWidth: 0 }}>{chip}</Box>
+                      {!user.projectId && !user.sessionId && (
+                        <Select
+                          size="sm"
+                          variant="outlined"
+                          data-testid="share-modal-member-role-select"
+                          value={user.permissions?.includes(Permission.update) ? 'edit' : 'view'}
+                          disabled={memberMutationPending}
+                          onChange={(_, value) => value && handleMemberRoleChange(user, value === 'edit')}
+                          sx={{ minWidth: 112 }}
+                          // Joy's default popup layer sits under the modal.
+                          slotProps={{ listbox: { sx: { zIndex: 1500 } } }}
+                        >
+                          <Option value="view" data-testid="share-modal-member-role-view">
+                            Can view
+                          </Option>
+                          <Option value="edit" data-testid="share-modal-member-role-edit">
+                            Can edit
+                          </Option>
+                        </Select>
+                      )}
+                    </Box>
+                  );
+                })}
+              </Box>
+            </Box>
+          )}
+          {!isBulkSharing && !!id && type === InviteType.Session && (
+            <NotebookSpaceShares sessionId={id} open={open} onNavigate={onClose} />
+          )}
+        </Box>
       </Sheet>
     </Modal>
   );

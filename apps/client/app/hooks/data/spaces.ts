@@ -80,6 +80,8 @@ export function useSpaces(enabled = true) {
     queryKey: [...spacesKey, 'mine'],
     queryFn: async () => (await api.get<SpaceSummary[]>('/api/spaces')).data,
     enabled,
+    // The empty state can send the user to another tab to join or create a Space.
+    refetchOnWindowFocus: query => query.state.data?.length === 0,
   });
 }
 
@@ -90,21 +92,35 @@ export interface SessionSpaceShare {
 
 const sessionSpaceSharesPath = (sessionId: string) => `/api/sessions/${encodeURIComponent(sessionId)}/space-shares`;
 
+/** `spaceName` is only for the toasts. */
+export interface SpaceShareTarget {
+  spaceId: string;
+  spaceName: string;
+}
+
 /** Both calls answer with the notebook's full Space share list, so callers replace their copy from it. */
 export function useShareSessionWithSpace(sessionId: string) {
   return useMutation({
-    mutationFn: async (spaceId: string) =>
+    mutationFn: async ({ spaceId }: SpaceShareTarget) =>
       (await api.post<{ spaces: SessionSpaceShare[] }>(sessionSpaceSharesPath(sessionId), { spaceId })).data.spaces,
-    onError: error => toast.error(getErrorMessage(error)),
+    onSuccess: (_spaces, { spaceName }) => {
+      toast.success(`Notebook shared with ${spaceName}`);
+    },
+    onError: (error, { spaceName }) =>
+      toast.error(`Could not share this notebook with ${spaceName}: ${getErrorMessage(error)}`),
   });
 }
 
 export function useUnshareSessionFromSpace(sessionId: string) {
   return useMutation({
-    mutationFn: async (spaceId: string) =>
+    mutationFn: async ({ spaceId }: SpaceShareTarget) =>
       (await api.delete<{ spaces: SessionSpaceShare[] }>(sessionSpaceSharesPath(sessionId), { params: { spaceId } }))
         .data.spaces,
-    onError: error => toast.error(getErrorMessage(error)),
+    onSuccess: (_spaces, { spaceName }) => {
+      toast.success(`Notebook is no longer shared with ${spaceName}`);
+    },
+    onError: (error, { spaceName }) =>
+      toast.error(`Could not stop sharing this notebook with ${spaceName}: ${getErrorMessage(error)}`),
   });
 }
 

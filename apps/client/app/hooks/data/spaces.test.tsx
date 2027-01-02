@@ -1,9 +1,17 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useDeleteSpace, useJoinSpaceViaDomain, useLeaveSpace, useSpaces, type SpaceSummary } from './spaces';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  useDeleteSpace,
+  useJoinSpaceViaDomain,
+  useLeaveSpace,
+  useShareSessionWithSpace,
+  useSpaces,
+  useUnshareSessionFromSpace,
+  type SpaceSummary,
+} from './spaces';
 
 const h = vi.hoisted(() => ({
   get: vi.fn(),
@@ -25,6 +33,33 @@ const summary = (id: string): SpaceSummary => ({
 });
 
 const SPACES = [summary('a'), summary('b'), summary('c')];
+
+describe('useSpaces when the user comes back to the tab', () => {
+  afterEach(() => focusManager.setFocused(undefined));
+
+  it.each([
+    ['refetches an empty list', [], 2],
+    ['leaves a filled list alone', SPACES, 1],
+  ])('%s', async (_, spaces, requests) => {
+    h.get.mockReset().mockResolvedValue({ data: spaces });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+    });
+    const { result } = renderHook(() => useSpaces(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    });
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+
+    expect(h.get).toHaveBeenCalledTimes(requests);
+  });
+});
 
 describe('useDeleteSpace', () => {
   let queryClient: QueryClient;
@@ -142,5 +177,40 @@ describe('useJoinSpaceViaDomain', () => {
     });
 
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['spaces', 'domain-suggestions'] });
+  });
+});
+
+describe('notebook Space share toasts', () => {
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}>
+      {children}
+    </QueryClientProvider>
+  );
+  const target = { spaceId: 'a', spaceName: 'Research' };
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it.each([
+    ['share', useShareSessionWithSpace, 'post', 'Notebook shared with Research'],
+    ['removal', useUnshareSessionFromSpace, 'delete', 'Notebook is no longer shared with Research'],
+  ] as const)('names the Space after a %s', async (_name, useMutationHook, method, message) => {
+    h[method].mockResolvedValue({ data: { spaces: [] } });
+    const { result } = renderHook(() => useMutationHook('s1'), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync(target);
+    });
+    expect(h.toast.success).toHaveBeenCalledWith(message);
+  });
+
+  it.each([
+    ['share', useShareSessionWithSpace, 'post', 'Could not share this notebook with Research: boom'],
+    ['removal', useUnshareSessionFromSpace, 'delete', 'Could not stop sharing this notebook with Research: boom'],
+  ] as const)('says which action failed on a failed %s', async (_name, useMutationHook, method, message) => {
+    h[method].mockRejectedValue(new Error('boom'));
+    const { result } = renderHook(() => useMutationHook('s1'), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync(target).catch(() => {});
+    });
+    expect(h.toast.error).toHaveBeenCalledWith(message);
   });
 });
