@@ -3,7 +3,7 @@ import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { TownChord, TownLiveEvent, TownPrepared, TownResponse } from '@shared/town';
+import type { TownChord, TownLiveEvent, TownOffer, TownPrepared, TownResponse } from '@shared/town';
 import { FOCUS_TIMEOUT_MS, SNAPSHOT_INTERVAL_MS, type TownFocus } from './TownFrame';
 import { TOWN_READY_TIMEOUT_MS, TownPlace } from './TownPlace';
 
@@ -545,6 +545,22 @@ describe('before a download', () => {
     expect(find('town-update')).toBeNull();
     expect(frame()).not.toBeNull();
     expect(frame()).not.toBe(before);
+  });
+
+  it('offers a declined version once, and the next one again', async () => {
+    const reopen = async (update: TownOffer) => {
+      act(() => root.unmount());
+      root = createRoot(host);
+      api.prepare.mockResolvedValueOnce({ ok: true, page, update });
+      await render();
+    };
+    await reopen({ ...offer, id: 'put-off' });
+    await click('town-update-dismiss-btn');
+    await reopen({ ...offer, id: 'put-off' });
+    expect(frame()).not.toBeNull();
+    expect(find('town-update')).toBeNull();
+    await reopen({ ...offer, id: 'after-that' });
+    expect(find('town-update')).not.toBeNull();
   });
 
   it('keeps the page on screen when the new version is put off, fails or changes again', async () => {

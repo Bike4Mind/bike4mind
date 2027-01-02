@@ -243,6 +243,20 @@ describe('agreeing to a download', () => {
     expect(requested()).toEqual(['manifest.json', 'manifest.json']);
   });
 
+  it('is not asked for again when the same files are published under another version', async () => {
+    const files = { 'index.html': 'page', 'assets/a.js': 'js' };
+    served = bundle('v1', files);
+    await agree(store());
+    served = bundle('v2', Object.fromEntries(Object.entries(files).reverse()));
+    fetchFile.mockClear();
+    const load = await store().load(SERVER);
+    expect(load.status).toBe('ok');
+    expect(load).not.toHaveProperty('update');
+    expect(requested()).toEqual(['manifest.json']);
+    served = bundle('v2', { ...files, 'assets/b.js': 'more' });
+    expect(await store().load(SERVER)).toMatchObject({ status: 'ok', update: { bytes: 4 } });
+  });
+
   it('covers that manifest only, not one published between the question and the answer', async () => {
     const from = store();
     const first = await offerOf(from);

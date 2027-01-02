@@ -47,7 +47,7 @@ export const townManifestSchema = z
 export type TownManifest = z.infer<typeof townManifestSchema>;
 
 export interface TownBundle {
-  /** Hash of the manifest: two bundles with the same id are the same page. */
+  /** Hash of the contract, entry and files, whatever the version is called: the same id is the same page. */
   readonly id: string;
   readonly manifest: TownManifest;
   readonly files: ReadonlyMap<string, TownFile>;
@@ -85,7 +85,7 @@ type Fetch = (url: string, init: RequestInit) => Promise<Response>;
  * leaves the last good one in place. Every read hashes the bytes again before they are served.
  *
  * Only the manifest is fetched unasked. Its files are downloaded by a `load` given the id of that
- * exact manifest as `agreedId`, and by nothing else.
+ * exact page as `agreedId`, and by nothing else.
  */
 export class TownBundleStore {
   private readonly loads = new Map<string, { signal?: AbortSignal; agreedId?: string; result: Promise<TownLoad> }>();
@@ -110,7 +110,7 @@ export class TownBundleStore {
 
   /**
    * A bundle ready to serve, or the offer to ask about. Without `agreedId`, or when the server now
-   * publishes another manifest than that, nothing but the manifest is downloaded.
+   * publishes another page than that, nothing but the manifest is downloaded.
    */
   load(serverUrl: string, signal?: AbortSignal, agreedId?: string): Promise<TownLoad> {
     if (this.devDirectory) return this.readDevManifest(this.devDirectory);
@@ -324,7 +324,10 @@ function readManifest(text: string): TownManifestRead {
   const parsed = townManifestSchema.safeParse(raw);
   if (!parsed.success) return { status: 'absent' };
   const manifest = parsed.data;
-  const id = sha256(new TextEncoder().encode(JSON.stringify(manifest)));
+  const files = manifest.files
+    .map(({ path, size, sha256 }) => [path, size, sha256])
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+  const id = sha256(new TextEncoder().encode(JSON.stringify([manifest.contract, manifest.entry, files])));
   return { status: 'ok', bundle: { id, manifest, files: new Map(manifest.files.map(file => [file.path, file])) } };
 }
 

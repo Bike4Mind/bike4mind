@@ -20,6 +20,9 @@ import { TownFrame, type TownFocus } from './TownFrame';
 /** How long the page may take to say it is ready once its files are on disk. */
 export const TOWN_READY_TIMEOUT_MS = 30_000;
 
+/** Updates declined since the app started: the place is unloaded and reopened often, and asks about each one once. */
+const declined = new Set<string>();
+
 type Failure = Extract<TownPrepared, { ok: false; error: string }>;
 type Phase =
   | { kind: 'preparing' | 'downloading' }
@@ -78,7 +81,8 @@ export function TownPlace({ active, onDecline, ...shown }: TownPlaceProps) {
 
   const show = useCallback((prepared: TownPrepared) => {
     setPhase(phaseOf(prepared));
-    setUpdate(prepared.ok && prepared.update ? { offer: prepared.update, status: 'offered' } : null);
+    const offer = prepared.ok ? prepared.update : undefined;
+    setUpdate(offer && !declined.has(offer.id) ? { offer, status: 'offered' } : null);
     setOpened(count => count + 1);
   }, []);
 
@@ -115,6 +119,11 @@ export function TownPlace({ active, onDecline, ...shown }: TownPlaceProps) {
     setUpdate(next && next.id !== offer.id ? { offer: next, status: 'offered' } : { offer, status: 'failed' });
   };
 
+  const decline = (offer: TownOffer) => {
+    declined.add(offer.id);
+    setUpdate(null);
+  };
+
   useEffect(() => {
     if (phase.kind !== 'starting') return;
     const timer = setTimeout(() => setPhase(failed('The Town took too long to start.')), TOWN_READY_TIMEOUT_MS);
@@ -129,7 +138,11 @@ export function TownPlace({ active, onDecline, ...shown }: TownPlaceProps) {
       data-testid="town-place"
     >
       {update && (
-        <UpdateBar update={update} onUpdate={() => void replace(update.offer)} onDismiss={() => setUpdate(null)} />
+        <UpdateBar
+          update={update}
+          onUpdate={() => void replace(update.offer)}
+          onDismiss={() => decline(update.offer)}
+        />
       )}
       <Box sx={{ position: 'relative', display: 'flex', flex: 1, minHeight: 0 }}>
         {(phase.kind === 'starting' || phase.kind === 'ready') && (

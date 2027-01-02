@@ -151,7 +151,7 @@ export type TownPage = {
 
 /** A page the server publishes that is not on this computer, and is downloaded only once the user agrees. */
 export type TownOffer = {
-  /** Hash of the manifest the user is asked about. Agreeing covers this exact page and no other. */
+  /** Hash of the page the user is asked about. Agreeing covers this exact page and no other. */
   id: string;
   /** The server's host. */
   server: string;
