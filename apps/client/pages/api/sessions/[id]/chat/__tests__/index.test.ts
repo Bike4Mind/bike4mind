@@ -42,6 +42,14 @@ const getMessagesFromSession = vi.hoisted(() => vi.fn());
 const addMessageToSession = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/managers/sessionManager', () => ({ getMessagesFromSession, addMessageToSession }));
 
+const findQuests = vi.hoisted(() => vi.fn());
+const findAccessibleById = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/database/models/content/QuestModel', () => ({ Quest: { find: findQuests } }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
+  Session: {},
+  sessionRepository: { shareable: { findAccessibleById } },
+}));
+
 import '@pages/api/sessions/[id]/chat/index';
 
 const SERVER_ONLY_KEYS = ['embedding', 'slackNotification', 'callback', '__v'];
@@ -85,6 +93,32 @@ describe('/api/sessions/[id]/chat', () => {
     expect(body.hasMore).toBe(false);
     expect(body.data).toHaveLength(1);
     expectStripped(body.data[0]);
+  });
+
+  it.each([
+    ['the owner', 'user-1', { name: 'report.pdf', type: 'application/pdf', size: 10 }],
+    ['a shared reader', 'owner-2', { type: 'application/pdf', size: 10 }],
+  ])('GET returns attached file details to %s', async (_viewer, sessionOwnerId, expected) => {
+    const actual = await vi.importActual<typeof import('@bike4mind/server-utils/managers/sessionOperations')>(
+      '@bike4mind/server-utils/managers/sessionOperations'
+    );
+    getMessagesFromSession.mockImplementation(actual.getMessagesFromSession);
+    findAccessibleById.mockResolvedValue({ userId: sessionOwnerId });
+    const attachedFiles = [{ name: 'report.pdf', type: 'application/pdf', size: 10 }];
+    findQuests.mockReturnValue(
+      Object.assign(
+        Promise.resolve([{ toJSON: () => ({ id: 'quest-1', promptMeta: { context: { attachedFiles } } }) }]),
+        {
+          sort: vi.fn(),
+          skip: vi.fn().mockReturnThis(),
+          limit: vi.fn(),
+        }
+      )
+    );
+    const { res, promise } = call('GET');
+    await promise;
+
+    expect(res._getJSONData().data[0].promptMeta.context.attachedFiles).toStrictEqual([expected]);
   });
 
   it('POST withholds server-only and undeclared keys from the created message', async () => {
