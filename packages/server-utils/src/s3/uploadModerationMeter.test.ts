@@ -15,6 +15,9 @@ vi.mock('@bike4mind/database', () => ({
   usageEventRepository: { name: 'usageEvents' },
   userRepository: { findById: h.findUser },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: h.findOrg, findMembershipOrgIds: async () => ['o1'] },
+}));
 vi.mock('@bike4mind/services', () => ({ recordOperationalUsage: h.record }));
 vi.mock('@bike4mind/utils/imageModeration', () => ({ REKOGNITION_MODERATION_USD_PER_CALL: 0.5 }));
 vi.mock('../entitlements/activeSubscriptions', () => ({

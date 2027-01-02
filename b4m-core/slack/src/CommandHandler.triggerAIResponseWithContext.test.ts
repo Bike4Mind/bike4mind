@@ -56,6 +56,7 @@ beforeEach(() => {
       getSharedTokenizer: vi.fn(),
     },
     eventBus: { LLMEvents: { CompletionStart: { publish: vi.fn() } } },
+    organizations: { resolve: async () => ({ payerOrgId: 'org-payer', settingsOrgId: 'org-workspace' }) },
   });
 });
 
@@ -101,7 +102,13 @@ describe('triggerAIResponseWithContext', () => {
 
     await makeHandler().triggerAIResponseWithContext('session-1', 'hi', '', undefined, [], undefined, false);
 
-    expect(invoke).toHaveBeenCalledWith(expect.objectContaining({ authOrigin: 'internal' }));
+    expect(invoke).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authOrigin: 'internal',
+        workingOrganizationId: 'org-workspace',
+        body: expect.objectContaining({ organizationId: 'org-payer' }),
+      })
+    );
     expect(invoke.mock.calls[0][0]).not.toHaveProperty('apiKeyId');
   });
 

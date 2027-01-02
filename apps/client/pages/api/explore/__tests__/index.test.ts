@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 
-const { listExplorePages, viewerTeamId, countMembersOnlyPages, countAddablePages, baseApiOptions, middlewares } =
+const { listExplorePages, viewerTeamIds, countMembersOnlyPages, countAddablePages, baseApiOptions, middlewares } =
   vi.hoisted(() => ({
     listExplorePages: vi.fn(async () => ({ items: [], nextSkip: null })),
-    viewerTeamId: vi.fn(async (): Promise<string | null> => 'team-1'),
+    viewerTeamIds: vi.fn(async (): Promise<string[]> => ['team-1']),
     countMembersOnlyPages: vi.fn(async () => 2),
     countAddablePages: vi.fn(async () => 6),
     baseApiOptions: [] as unknown[],
@@ -26,7 +26,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 vi.mock('@server/services/publish/listExplorePages', () => ({ listExplorePages }));
-vi.mock('@server/services/publish/viewerTeam', () => ({ viewerTeamId }));
+vi.mock('@server/services/publish/viewerTeam', () => ({ viewerTeamIds }));
 vi.mock('@server/services/publish/exploreAudience', () => ({ countMembersOnlyPages }));
 vi.mock('@server/services/publish/exploreMyPages', () => ({ countAddablePages }));
 vi.mock('@server/services/publish/exploreAccess', () => ({
@@ -63,7 +63,7 @@ describe('GET /api/explore', () => {
     expect(res.getHeader('Cache-Control')).toBe('private, no-store');
     expect(listExplorePages).toHaveBeenCalledWith({
       viewerId: 'viewer-1',
-      teamId: null,
+      teamIds: [],
       query: { tab: 'new', period: 'day', limit: 12, skip: 0, q: 'maps' },
     });
   });
@@ -72,10 +72,10 @@ describe('GET /api/explore', () => {
     const user = { id: 'viewer-1', organizationId: 'team-1' };
     await call({ tab: 'team', teamId: 'team-2', organizationId: 'team-2' }, user);
 
-    expect(viewerTeamId).toHaveBeenCalledWith(user);
+    expect(viewerTeamIds).toHaveBeenCalledWith(user);
     expect(listExplorePages).toHaveBeenCalledWith({
       viewerId: 'viewer-1',
-      teamId: 'team-1',
+      teamIds: ['team-1'],
       query: { tab: 'team', period: 'day', limit: 24, skip: 0 },
     });
   });

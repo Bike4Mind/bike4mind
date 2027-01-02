@@ -5,6 +5,8 @@
  * Provides CRUD operations, hydration, and entity/rule management.
  */
 
+import { useSelectedAccount } from '@client/app/components/Credits/selectedAccountStore';
+import { orgIdOfAccount } from '@client/app/components/datalake/lakeSourceShared';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@client/app/contexts/ApiContext';
 import type {
@@ -34,6 +36,8 @@ interface CreateModelParams {
   modelType?: LatticeModelType;
   sessionId?: string;
   projectId?: string;
+  /** The organization the model belongs to; private to the user when absent. */
+  organizationId?: string;
 }
 
 interface UpdateModelParams {
@@ -134,7 +138,10 @@ export function useCreateLatticeModel() {
 
   return useMutation({
     mutationFn: async (params: CreateModelParams) => {
-      const response = await api.post<ILatticeModel>('/api/lattice/models', params);
+      const response = await api.post<ILatticeModel>('/api/lattice/models', {
+        organizationId: orgIdOfAccount(useSelectedAccount.getState().selectedAccount) ?? undefined,
+        ...params,
+      });
       return response.data;
     },
     onSuccess: () => {

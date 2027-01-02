@@ -27,7 +27,6 @@ import {
 } from '@bike4mind/services/llm/embeddingProviders';
 import { selfHostOpenSearchEnabled } from '@bike4mind/db-core';
 import {
-  CreditHolderType,
   getEmbeddingModelCost,
   hasKeylessCloudEmbedder,
   ModelBackend,
@@ -45,18 +44,15 @@ import { createTokenizer, getSettingsByNames, normalizeId, type ITokenizer } fro
 import { Logger } from '@bike4mind/observability';
 import type { RetrievalLakeScope } from '@bike4mind/server-utils/dataLakes/resolveRetrievalLakeScope';
 import { resolveAuditPrincipal } from '@bike4mind/server-utils/dataLakes/resolveAuditPrincipal';
-import { getRequestMembershipOrgIds } from '@bike4mind/server-utils/dataLakes/requestMembership';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
+import { requestWorkingOrganizationId } from '@bike4mind/server-utils/organizations/requestWorkingOrganization';
 import { assertApiKeyOrgMembership } from '@bike4mind/server-utils/billing/assertApiKeyOrgMembership';
-import {
-  billedOrganizationIdForFreeze,
-  spendFreezeSubjectForRequest,
-} from '@bike4mind/server-utils/billing/spendFreezeSubject';
+import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { assertKeyMonthlySpendWithinCap } from '@bike4mind/services/billing/keyMonthlySpendCap';
 import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { activePlanResolver } from '@bike4mind/server-utils/entitlements/activeSubscriptions';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
-import { resolveApiKeyOwnerType } from '@server/utils/resolveApiKeyOwnerType';
 import { resolveRequestUsageSource } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
 import { notifyOrgEvent } from '@bike4mind/services/organizationService/orgEventObserver';
 
@@ -87,69 +83,26 @@ export function resetSharedTokenizerForTests(): void {
 }
 
 /**
- * The scope this search resolves its budgets on (#2709).
- *
- * `scopeForCaller`'s own caveat says a consumer that needs more than the selected-org display
- * pointer "must resolve membership first and pass the result here" - so that is what this does.
- * `user.organizationId` SELECTS among the caller's orgs; `getRequestMembershipOrgIds` (#1674) is
- * what PROVES one. The access gate resolves the same memo earlier in the request (it reaches
- * `getDynamicDataLakeAccess`, which resolves membership whenever a lakes repo is wired - always,
- * here), so this reads it rather than paying for a second lookup. A pointer at an org the caller is
- * not a member of resolves to no org rung at all rather than to that org's ceiling - and, since
- * `scopeForCaller` makes the OWNER rung the ORG when one is present and the USER when it is not,
- * that caller's personal owner override governs here instead of the org's. Owner outranks
- * Organization, so it is the rung that decides.
- *
- * Budgets are read-only, so this is a tighter standard than the rung strictly needs. It is the
- * cheap one here, and it keeps the search from being the precedent that a looser derivation is fine.
- *
- * Deliberately diverges from resolveBillingOrg below (a JWT caller's org, via
- * `organizationRepository.shareable.findAccessibleById`), which also grants on a `groups[]`
- * share. A caller with only group-share access is therefore not a member here but is billed
- * against and capped by that org there, in the same request - both checks are individually
- * correct for their own purpose; see #2857 for why that disagreement is accepted as-is rather
- * than reconciled.
+ * The scope this search resolves its budgets on: the organization it works in, else the caller's own.
+ * Separate from who pays (resolveBillingOrg). The access gate has already resolved the membership memo
+ * this reads.
  */
 async function resolveBudgetScope(req: Request): Promise<SettingScope> {
-  const userId = req.user.id;
-  const selectedOrgId = normalizeId(req.user.organizationId);
-  const memberOrgIds = await getRequestMembershipOrgIds(req);
-  const verifiedOrgId = selectedOrgId && memberOrgIds.includes(selectedOrgId) ? selectedOrgId : undefined;
-  return scopedSettingsService.scopeForCaller({ userId, organizationId: verifiedOrgId });
+  const organizationId = await requestWorkingOrganizationId(req);
+  return scopedSettingsService.scopeForCaller({ userId: req.user.id, organizationId });
 }
 
 /**
- * The organization a search bills, or null when the user pays.
- *
- * An API key carries its billing owner, so an API-key caller follows the key: the same rule
- * apiKeyAuth stamps on ApiKeyUsageLog (resolveApiKeyOwnerType) and reserveRequestCredits bills the
- * other paid API routes by. A user-billed key bills the user even when they hold an org seat. An
- * org-billed key whose organization no longer exists throws, rather than quietly billing the user.
- *
- * A browser/JWT caller bills their org seat, ACL-checked rather than the plain accessor: a stale
- * organizationId pointer (the roster no longer carries this user, #2607) must fall back to personal
- * billing rather than billing/capping against an org they've left. Same shareable ACL
- * resolveActiveOrg uses (#2769), deliberately WITHOUT its isAdmin arm - platform admin rights are
- * not a billing relationship, so an admin's own stale pointer bills personally too.
- *
- * Deliberately diverges from resolveBudgetScope above (#2709), which does not grant on a groups[]
- * share: a caller with only group-share access is billed/capped here but resolves at their personal
- * owner rung there (no org rung at all), so their own override governs instead of the org's - see
- * #2857 for why that disagreement is accepted as-is rather than reconciled.
+ * The organization a search bills, or null when the user pays. `payerOrgId` is resolveRequestPayer's answer.
+ * An API key follows its own billing owner, and one whose organization no longer exists throws rather than
+ * quietly billing the user.
  */
-async function resolveBillingOrg(
-  req: Request,
-  billingUser: IUserDocument | null
-): Promise<IOrganizationDocument | null> {
-  if (req.apiKeyInfo) {
-    if (resolveApiKeyOwnerType(req.apiKeyInfo) !== CreditHolderType.Organization) return null;
-    const keyOrg = await organizationRepository.findById(req.apiKeyInfo.organizationId!);
-    if (!keyOrg) throw new BadRequestError('Billing organization not found');
-    return keyOrg;
-  }
-  return billingUser?.organizationId
-    ? await organizationRepository.shareable.findAccessibleById(req.user, billingUser.organizationId)
-    : null;
+async function resolveBillingOrg(req: Request, payerOrgId: string | undefined): Promise<IOrganizationDocument | null> {
+  if (!payerOrgId) return null;
+  const organization = await organizationRepository.findById(payerOrgId);
+  if (!organization && req.apiKeyInfo) throw new BadRequestError('Billing organization not found');
+  if (!organization) throw new Error('Billing organization could not be loaded');
+  return organization;
 }
 
 export type LakeSemanticSearchInput = {
@@ -247,13 +200,15 @@ export async function runLakeSemanticSearch(
   // can never disagree about which holder pays. Best-effort: a billing-store failure leaves
   // both the check and the charge undone, which is the pre-existing behaviour - it must not
   // turn a working search into a 500.
+  // Outside the best-effort read below: a refused selection must fail the search, not make it free.
+  const payerOrgId = await resolveRequestPayer(req);
   let billingUser: IUserDocument | null = null;
   let billingOrg: IOrganizationDocument | null = null;
   try {
     // Both assigned only after both reads succeed: a half-resolved pair (user set, org
     // null) would skip the member cap and bill the member personally for org usage.
     const resolvedUser = await userRepository.findById(req.user.id);
-    const resolvedOrg = await resolveBillingOrg(req, resolvedUser);
+    const resolvedOrg = await resolveBillingOrg(req, payerOrgId);
     billingUser = resolvedUser;
     billingOrg = resolvedOrg;
   } catch (billingErr) {
@@ -277,10 +232,9 @@ export async function runLakeSemanticSearch(
 
   // Not gated on shouldBill: a freeze stops spend whether or not this deployment debits it. The key's
   // own org stands in when the best-effort holder read above failed, so that failure cannot skip it.
-  await assertSpendNotFrozen(
-    spendFreezeSubjectForRequest(req, billingOrg?.id ?? billedOrganizationIdForFreeze(req.apiKeyInfo)),
-    { db: { spendFreezes: spendFreezeRepository } }
-  );
+  await assertSpendNotFrozen(spendFreezeSubjectForRequest(req, payerOrgId ?? null), {
+    db: { spendFreezes: spendFreezeRepository },
+  });
   await assertKeyMonthlySpendWithinCap(req.apiKeyInfo?.keyId, keySpendMeterDb);
 
   // --- Get the embedding-provider API keys, for every provider we have one, not just the

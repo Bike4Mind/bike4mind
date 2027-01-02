@@ -471,6 +471,9 @@ export const overdueDeletionRequestFilter = (requestedBefore: Date) => ({
 /** Same-mailbox peers listed per account (findSameMailboxPeers), so a mailbox on many accounts cannot blow up the read. */
 export const SAME_MAILBOX_PEER_LIMIT = 500;
 
+/** Back to personal credits with no choice on record, so the next organization joined can pay again. */
+const RESET_PAYER = { $set: { organizationId: null }, $unset: { hasChosenPayer: 1 } } as const;
+
 export class UserRepository extends BaseRepository<IUserDocument> implements IUserRepository {
   constructor(model: IUserModel) {
     super(model);
@@ -490,9 +493,46 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     );
   }
 
-  /** Null the active-org pointer of every user on the org (org delete). */
+  async savePayerChoice(userId: string, organizationId: string | null): Promise<void> {
+    await this.model.updateOne(
+      { _id: userId },
+      { $set: { organizationId, hasChosenPayer: true } },
+      { runValidators: true }
+    );
+  }
+
+  async fillPayerOnJoin(userId: string, organizationId: string): Promise<boolean> {
+    const result = await this.model.updateOne(
+      { _id: userId, organizationId: null, hasChosenPayer: { $ne: true } },
+      { $set: { organizationId } },
+      { runValidators: true }
+    );
+    if (result.modifiedCount > 0) return true;
+
+    const user = await this.model.findById(userId).select('organizationId').lean();
+    if (!user?.organizationId) return false;
+    // Imported here because OrganizationModel imports this module.
+    const { organizationRepository } = await import('../infra/admin/OrganizationModel');
+    const memberOrgIds = await organizationRepository.findMembershipOrgIds(userId);
+    if (memberOrgIds.includes(String(user.organizationId))) return false;
+    const replaced = await this.model.updateOne(
+      { _id: userId, organizationId: user.organizationId },
+      { $set: { organizationId }, $unset: { hasChosenPayer: 1 } },
+      { runValidators: true }
+    );
+    return replaced.modifiedCount > 0;
+  }
+
+  async clearPayerForOrganization(userId: string, organizationId: string): Promise<void> {
+    await this.model.updateOne({ _id: userId, organizationId }, RESET_PAYER, { runValidators: true });
+  }
+
+  async resetPayer(userId: string): Promise<void> {
+    await this.model.updateOne({ _id: userId }, RESET_PAYER, { runValidators: true });
+  }
+
   async clearOrganizationPointer(organizationId: string): Promise<void> {
-    await this.model.updateMany({ organizationId }, { $set: { organizationId: null } });
+    await this.model.updateMany({ organizationId }, RESET_PAYER, { runValidators: true });
   }
 
   async retireOrgServiceAccount(userId: string, organizationId: string): Promise<void> {
@@ -2771,6 +2811,8 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     // Immutable so no update path can rewrite it; see IUser.signupClientId.
     signupClientId: { type: String, default: null, immutable: true },
     organizationId: { type: Schema.Types.ObjectId, ref: 'Organization' },
+    // No default: absent means the user never picked an account (see IUser.hasChosenPayer).
+    hasChosenPayer: { type: Boolean },
     loginRecords: [LoginRecordSchema],
     // reset password
     resetPasswordToken: { type: String, default: null },

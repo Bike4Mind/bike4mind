@@ -2,6 +2,7 @@ import { useLLM } from '@client/app/contexts/LLMContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useGetUserOrganizations } from '@client/app/hooks/data/organizations';
 import { useMemo, useEffect, useCallback } from 'react';
+import { savePayerChoice } from './savePayerChoice';
 import { type Account, useSelectedAccount } from './selectedAccountStore';
 
 export { useSelectedAccount };
@@ -63,6 +64,18 @@ export const useAccounts = () => {
   // the "(Personal)" suffix is meaningless to a fresh user with only their own account.
   const showAccountType = accounts.length > 1;
 
+  // The user's own pick, so it also becomes their saved payer. The effects below use setSelectedAccount:
+  // saving their automatic Personal default would end an organization's cover for a member who never chose.
+  // A lone card, or Personal shown before the organizations load, is not a pick for the same reason.
+  const isChoice = orgsLoaded && accounts.length > 1;
+  const chooseAccount = useCallback(
+    (account: Account) => {
+      setSelectedAccount(account);
+      if (currentUser && isChoice) void savePayerChoice(currentUser.id, account.personal ? null : account.id);
+    },
+    [setSelectedAccount, currentUser, isChoice]
+  );
+
   // On mount, re-sync LLM organizationId from the persisted selectedAccount.
   // useSelectedAccount uses Zustand persist so it survives page reload,
   // but useLLM is not persisted - organizationId would be null after reload,
@@ -110,5 +123,5 @@ export const useAccounts = () => {
     }
   }, [accounts, selectedAccount, setSelectedAccount]);
 
-  return { accounts, selectedAccount, setSelectedAccount, showAccountType, refetchOrganizations };
+  return { accounts, selectedAccount, chooseAccount, showAccountType, refetchOrganizations };
 };

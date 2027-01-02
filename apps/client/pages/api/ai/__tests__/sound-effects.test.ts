@@ -68,6 +68,7 @@ vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async import
   ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
   organizationRepository: {
     findById: (...a: unknown[]) => mocks.orgFindById(...a),
+    findMembershipOrgIds: async () => ['homeOrg'],
     shareable: { findAccessibleById: (...a: unknown[]) => mocks.orgFindAccessibleById(...a) },
   },
 }));
@@ -76,6 +77,7 @@ vi.mock('@bike4mind/database', () => ({
   generationJobRepository: { findById: (...a: unknown[]) => mocks.generationJobFindById(...a) },
   organizationRepository: {
     findById: (...a: unknown[]) => mocks.orgFindById(...a),
+    findMembershipOrgIds: async () => ['homeOrg'],
     shareable: { findAccessibleById: (...a: unknown[]) => mocks.orgFindAccessibleById(...a) },
   },
 }));

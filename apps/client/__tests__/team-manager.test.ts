@@ -174,13 +174,12 @@ describe('organizationService.revokeAccess - Manager Permissions', () => {
       removeMember: vi.fn().mockResolvedValue(undefined),
     };
     // revokeAccess now purges the removed member's org group ids + adminUserIds (org-groups #1172),
-    // and clears their organizationId when it pointed at this org (findById returns null here, so
-    // that clear is a no-op for these cases).
+    // and clears their saved payer when it is this org.
     mockGroupRepository = { findByOrganization: vi.fn().mockResolvedValue([]) };
     mockUserRepository = {
       removeGroupsFromUser: vi.fn().mockResolvedValue(undefined),
       findById: vi.fn().mockResolvedValue(null),
-      update: vi.fn().mockResolvedValue(undefined),
+      clearPayerForOrganization: vi.fn().mockResolvedValue(undefined),
     };
     // revokeAccess also ends the removed member's data-lake access on this org's lakes. No org
     // lakes here, so that step is a no-op and the assertions below stay about membership.
@@ -190,6 +189,7 @@ describe('organizationService.revokeAccess - Manager Permissions', () => {
       publishedArtifacts: { transferOrgTierOwnership: vi.fn().mockResolvedValue(0) },
       dataLakes: {
         findByOrganizationId: vi.fn().mockResolvedValue([]),
+        findIdsCreatedBy: vi.fn().mockResolvedValue([]),
         update: vi.fn().mockImplementation(async (input: { id: string }) => ({ id: input.id })),
       },
       dataLakeAccessGrants: {
@@ -198,6 +198,10 @@ describe('organizationService.revokeAccess - Manager Permissions', () => {
         upsertGrant: vi.fn().mockResolvedValue(undefined),
       },
       lakeConfigChangeEvents: { record: vi.fn().mockResolvedValue(undefined) },
+      dataLakeResearchConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue([]) },
+      sessionAgentConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue(0) },
+      researchTasks: { recordDepartedPayer: vi.fn().mockResolvedValue(undefined) },
+      deepAgentCharters: { recordDepartedPayer: vi.fn().mockResolvedValue(undefined) },
     };
   });
 

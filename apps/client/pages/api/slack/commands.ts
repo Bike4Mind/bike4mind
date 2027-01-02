@@ -14,6 +14,7 @@ import { slackDevWorkspaceRepository } from '@bike4mind/database/infra';
 import { createSession } from '@bike4mind/server-utils/managers/sessionManager';
 import { Logger } from '@bike4mind/observability';
 import { withRequestLogger } from '@server/middlewares/requestLogger';
+import { resolveSlackInstallation } from '@server/slack/resolveSlackInstallation';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { decryptToken } from '@bike4mind/server-utils/security/tokenEncryption';
@@ -38,6 +39,7 @@ import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 // Slack slash command schema
 const SlackCommandSchema = z.object({
   token: z.string(),
+  api_app_id: z.string().optional(),
   team_id: z.string(),
   team_domain: z.string(),
   channel_id: z.string(),
@@ -49,6 +51,14 @@ const SlackCommandSchema = z.object({
   response_url: z.string(),
   trigger_id: z.string(),
 });
+
+/** The workspace row for the team that ran the command: one app can also be installed for other teams' organizations. */
+async function slackInstallationId({ api_app_id, team_id }: z.infer<typeof SlackCommandSchema>) {
+  const resolved = await resolveSlackInstallation(api_app_id, team_id);
+  if (!resolved.ok) return undefined;
+  const { installation } = resolved;
+  return installation.kind === 'dev' ? installation.workspace.id : installation.orgWorkspace.id;
+}
 
 async function findUserBySlackId(slackUserId: string, slackTeamId: string) {
   const user = await User.findOne(slackIdentityFilter(slackUserId, slackTeamId));
@@ -450,12 +460,13 @@ function getConfigModalResponse() {
  * 3. No model override -> show model picker UI
  */
 async function handlePaintCommand(
-  dbUser: { id: string; organizationId?: string | null },
+  dbUser: { id: string },
   slackUserId: string,
   text: string,
   channelId: string,
   slackClient: SlackClient,
-  workspace: { id: string; slackBotToken?: string | null }
+  workspace: { id: string; slackBotToken?: string | null },
+  installationId: string | undefined
 ): Promise<{ response?: Record<string, unknown>; skipResponseUrl: boolean }> {
   const prompt = text.trim();
 
@@ -521,6 +532,7 @@ async function handlePaintCommand(
         prompt,
         model: modelOverride,
         questId,
+        installationId,
         slackNotification: {
           workspaceId: workspace.id,
           channelId,
@@ -792,6 +804,7 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
                 botToken,
                 userToken,
                 userScopes,
+                installationId: await slackInstallationId(commandData.data),
               });
 
               if (b4mResult.openModal) {
@@ -820,7 +833,15 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
               break;
 
             case '/paint': {
-              const result = await handlePaintCommand(dbUser, user_id, text, channel_id, slackClient, workspace);
+              const result = await handlePaintCommand(
+                dbUser,
+                user_id,
+                text,
+                channel_id,
+                slackClient,
+                workspace,
+                await slackInstallationId(commandData.data)
+              );
               if (result.skipResponseUrl) skipResponseUrl = true;
               else response = result.response;
               break;

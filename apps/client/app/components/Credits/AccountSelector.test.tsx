@@ -6,7 +6,10 @@ const mockUseUser = vi.fn();
 const mockSetLLM = vi.fn();
 // Hoisted so the vi.mock factory (hoisted above imports) can reference it, yet stay
 // reconfigurable per test - the reload-persistence test needs to flip its return value.
-const { mockUseGetUserOrgs } = vi.hoisted(() => ({ mockUseGetUserOrgs: vi.fn() }));
+const { mockUseGetUserOrgs, mockPut } = vi.hoisted(() => ({
+  mockUseGetUserOrgs: vi.fn(),
+  mockPut: vi.fn(async (_url: string, _body: unknown) => ({})),
+}));
 
 vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: () => mockUseUser(),
@@ -16,6 +19,8 @@ vi.mock('@client/app/contexts/LLMContext', () => ({
   // useLLM is called as useLLM(s => s.setLLM)
   useLLM: (selector: (s: { setLLM: typeof mockSetLLM }) => unknown) => selector({ setLLM: mockSetLLM }),
 }));
+
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { put: mockPut } }));
 
 vi.mock('@client/app/hooks/data/organizations', () => ({
   useGetUserOrganizations: () => mockUseGetUserOrgs(),
@@ -105,11 +110,11 @@ describe('useAccounts - LLM organizationId follows the selection', () => {
     expect(mockSetLLM.mock.calls).toEqual([[{ organizationId: 'org-1' }]]);
 
     const personal = result.current.accounts.find(account => account.personal)!;
-    act(() => result.current.setSelectedAccount(personal));
+    act(() => result.current.chooseAccount(personal));
     expect(mockSetLLM).toHaveBeenLastCalledWith({ organizationId: null });
 
     const team = result.current.accounts.find(account => !account.personal)!;
-    act(() => result.current.setSelectedAccount(team));
+    act(() => result.current.chooseAccount(team));
     expect(mockSetLLM).toHaveBeenLastCalledWith({ organizationId: 'org-1' });
   });
 });
@@ -137,5 +142,55 @@ describe('useAccounts - team seats', () => {
     mockUseGetUserOrgs.mockReturnValue(orgs(5));
     rerender();
     await waitFor(() => expect(useSelectedAccount.getState().selectedAccount?.seats).toBe(5));
+  });
+});
+
+describe('useAccounts - saving the pick as the payer', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useSelectedAccount.setState({ selectedAccount: null });
+    mockUseUser.mockReturnValue({ currentUser: { id: 'user-1', name: 'Owner', currentCredits: 10000 } });
+    mockUseGetUserOrgs.mockReturnValue({
+      data: [{ id: 'org-1', name: 'Acme', currentCredits: 500 }],
+      isSuccess: true,
+      refetch: vi.fn(),
+    });
+  });
+
+  it('saves nothing for the automatic Personal default', async () => {
+    renderHook(() => useAccounts());
+    await waitFor(() => expect(useSelectedAccount.getState().selectedAccount?.id).toBe('user-1'));
+    expect(mockPut).not.toHaveBeenCalled();
+  });
+
+  it('saves each pick, Personal included, and keeps the selection when a save fails', async () => {
+    const { result } = renderHook(() => useAccounts());
+    const team = result.current.accounts.find(account => !account.personal)!;
+    const personal = result.current.accounts.find(account => account.personal)!;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mockPut.mockRejectedValueOnce(new Error('offline'));
+
+    act(() => result.current.chooseAccount(team));
+    await waitFor(() => expect(warn).toHaveBeenCalled());
+    expect(useSelectedAccount.getState().selectedAccount?.id).toBe('org-1');
+
+    act(() => result.current.chooseAccount(personal));
+    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(2));
+    expect(mockPut.mock.calls).toEqual([
+      ['/api/users/user-1/organization', { organizationId: 'org-1' }],
+      ['/api/users/user-1/organization', { organizationId: null }],
+    ]);
+    warn.mockRestore();
+  });
+
+  it.each([
+    ['the user is in no organization', { data: [], isSuccess: true }],
+    ['the organizations have not loaded', { data: undefined, isSuccess: false }],
+  ])('selects Personal without saving it when %s', (_label, query) => {
+    mockUseGetUserOrgs.mockReturnValue({ ...query, refetch: vi.fn() });
+    const { result } = renderHook(() => useAccounts());
+    act(() => result.current.chooseAccount(result.current.accounts[0]));
+    expect(useSelectedAccount.getState().selectedAccount?.id).toBe('user-1');
+    expect(mockPut).not.toHaveBeenCalled();
   });
 });

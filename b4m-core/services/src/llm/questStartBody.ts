@@ -104,6 +104,11 @@ export const QuestStartBodySchema = z
      * unscoped lake reach for this turn. Absent keeps the follow filter (the web app's behaviour).
      */
     publicLakeScope: PublicLakeScopeSchema.optional(),
+    /**
+     * Server-set like `apiKeyId`: the organization whose team prompt applies when it is not the payer
+     * (`organizationId`). Null applies no team prompt; absent follows the payer.
+     */
+    workingOrganizationId: z.string().nullish(),
     /** See ChatCompletionInvokeParamsSchema.systemPrompt - must stay in sync with it. */
     systemPrompt: z.string().max(PROMPT_TEXT_MAX).optional(),
     enableAgents: z.boolean().optional(),

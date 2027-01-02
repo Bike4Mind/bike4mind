@@ -880,7 +880,7 @@ export interface IDataLakeRepository extends IBaseRepository<IDataLakeDocument> 
    * joins against the grant collection to decide which of them ownership has moved off; creator
    * provenance alone answers nothing about ownership, which is why this returns bare ids.
    */
-  findIdsCreatedBy(userId: string): Promise<Array<{ id: string; ownerKind?: 'platform' }>>;
+  findIdsCreatedBy(userId: string): Promise<Array<{ id: string; ownerKind?: 'platform'; organizationId?: string }>>;
   /**
    * How many lakes the given user created that still count toward the per-user lake cap: every
    * status except {@link LAKE_UNCOUNTED_STATUSES}. 0 for a blank id.

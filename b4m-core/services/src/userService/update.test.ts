@@ -881,3 +881,10 @@ describe('updateUserSchema - assistantName', () => {
     expect(parse('a'.repeat(41)).success).toBe(false);
   });
 });
+
+describe('updateUserSchema - saved payer', () => {
+  it('drops the payer fields, which only the account route may set', () => {
+    const parsed = updateUserSchema.parse({ name: 'Renamed', organizationId: 'org-1', hasChosenPayer: true });
+    expect(parsed).toEqual({ name: 'Renamed' });
+  });
+});

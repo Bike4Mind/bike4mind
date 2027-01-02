@@ -515,4 +515,30 @@ describe('DataLakeResearchConfigRepository', () => {
       await expect(repo.deleteConfig(id, LAKE)).rejects.toMatchObject({ name: 'MongoServerError' });
     });
   });
+
+  describe('pauseForDepartedOwner', () => {
+    const scheduled = (overrides: Partial<CreateDataLakeResearchConfigInput>) =>
+      repo.createConfig(input({ trigger: 'periodic', cadence: 'daily', nextRunAt: new Date(), ...overrides }));
+
+    it('pauses schedules paid by, or working in, the organization and returns only those it changed', async () => {
+      const payer = await scheduled({ payerOrganizationId: 'org-1' });
+      const team = await scheduled({ dataLakeId: 'team', payerOrganizationId: null });
+      const personal = await scheduled({ payerOrganizationId: null });
+      const unstored = await scheduled({});
+      const elsewhere = await scheduled({ dataLakeId: 'not-theirs', payerOrganizationId: 'org-1' });
+      const args = { organizationId: 'org-1', lakeIds: [LAKE, 'team'], organizationLakeIds: ['team'] };
+
+      const paused = await repo.pauseForDepartedOwner({ ...args, includeUnstored: false });
+      expect(paused.map(c => c.id).sort()).toEqual([payer.id, team.id].sort());
+      for (const { id } of [personal, unstored]) {
+        expect((await repo.findByIdInLake(id, LAKE))?.schedulePaused).not.toBe(true);
+      }
+      expect((await repo.findByIdInLake(elsewhere.id, 'not-theirs'))?.schedulePaused).not.toBe(true);
+
+      const second = await repo.pauseForDepartedOwner({ ...args, includeUnstored: true });
+      expect(second.map(c => c.id)).toEqual([unstored.id]);
+      // Stamped, so the schedule stays with the organization after the saved payer is cleared.
+      expect((await repo.findByIdInLake(unstored.id, LAKE))?.payerOrganizationId).toBe('org-1');
+    });
+  });
 });

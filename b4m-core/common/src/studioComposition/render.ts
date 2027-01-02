@@ -123,7 +123,7 @@ export const StudioRenderCreateResponseSchema = z.object({ groupId: z.string(), 
 
 /**
  * The export request: the timeline output ids to render, one job each, and who pays. `organization_id` follows the
- * media routes: omitted bills the caller's active organization, null bills personal credits, an id bills that org
+ * media routes: omitted bills the caller's saved payer, null bills personal credits, an id bills that org
  * if the caller may bill it (resolveRequestBillingOrgId).
  */
 export const StudioRenderCreateInputSchema = z.strictObject({

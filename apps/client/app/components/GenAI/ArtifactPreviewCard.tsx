@@ -17,7 +17,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { brand } from '@client/app/utils/themes/colors';
 import { useUser } from '@client/app/contexts/UserContext';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
-import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { buildArtifactPublishWiring } from '@client/app/utils/publishApi';
 import type { ArtifactType } from '@bike4mind/common';
 import type { ReactArtifactGroupRole } from '@client/app/utils/reactArtifactGroup';
@@ -134,7 +133,6 @@ const ArtifactPreviewCard: React.FC<ArtifactPreviewCardProps> = ({
   const queryClient = useQueryClient();
 
   const shareUser = useUser(s => s.currentUser);
-  const teamOrg = useTeamOrg();
   const { publishAndShare: publishAndShareArtifact, modal: artifactShareModal } = usePublishShare();
   const { outputSlot, outlet } = useCodeBlockActionOutlet();
 
@@ -256,14 +254,12 @@ const ArtifactPreviewCard: React.FC<ArtifactPreviewCardProps> = ({
     const publishType: ArtifactType = artifactType === 'questmaster' ? 'code' : (artifactType as ArtifactType);
     publishAndShareArtifact({
       title,
-      ...(teamOrg ? { orgOption: { label: 'Team', hint: `Members of ${teamOrg.name}` } } : {}),
       ...buildArtifactPublishWiring({
         artifactId,
         type: publishType,
         content: source,
         title,
         userId: String(shareUser.id),
-        orgId: teamOrg?.id,
         reactFiles: publishType === 'react' ? reactPublishFiles(reactGroup) : null,
       }),
     });

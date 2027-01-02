@@ -19,6 +19,7 @@ import {
 } from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
 import { S3Storage } from '@bike4mind/fab-pipeline';
+import { savedPayerOrgId } from '@bike4mind/server-utils/billing/savedPayer';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
 import { sendToClient } from '@bike4mind/server-utils/websocket/utils';
 import { getFilesStorage, getGeneratedImageStorage } from '@bike4mind/server-utils/utils/storage/index';
@@ -366,9 +367,8 @@ ${content}`;
             writeTimeoutMS: USAGE_WRITE_TIMEOUT_MS,
           });
           // An org member's usage belongs to the org; when that lookup fails, skip rather than book it personally.
-          const organization = requester.organizationId
-            ? await usageStore.findOrganizationById(requester.organizationId)
-            : undefined;
+          const payerOrgId = await savedPayerOrgId(requester);
+          const organization = payerOrgId ? await usageStore.findOrganizationById(payerOrgId) : undefined;
           if (organization === null) {
             logger.warn('Quest export summary usage organization is missing; usage not recorded');
           } else {

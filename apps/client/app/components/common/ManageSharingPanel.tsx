@@ -6,7 +6,7 @@ import { AccessGateEditor } from './AccessGateEditor';
 import { EmbedAllowlistEditor } from './EmbedAllowlistEditor';
 import { DiscoverableToggle } from './DiscoverableToggle';
 import { ExploreListingToggle } from './ExploreListingToggle';
-import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
+import { useWorkingOrganization } from '@client/app/hooks/useWorkingOrganization';
 import { useUser } from '@client/app/contexts/UserContext';
 import { getPublishedManageState, type PublishAccessGateRead } from '@client/app/utils/publishApi';
 
@@ -38,7 +38,6 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
   const [exploreAudience, setExploreAudience] = useState<ExploreAudience>('members');
   const [ownerId, setOwnerId] = useState<string | null>(null);
   const currentUserId = useUser(s => s.currentUser?.id);
-  const teamOrg = useTeamOrg();
 
   useEffect(() => {
     let active = true;
@@ -66,6 +65,7 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
   const isOpenPublic = visibility === 'public' && gate === null;
   const isOwner = !!currentUserId && ownerId === String(currentUserId);
   const isTeamPage = scope.tier === 'organization' && visibility === 'organization';
+  const { organization: pageOrg } = useWorkingOrganization(scope.scopeId, { enabled: isTeamPage });
   // The row's visibility changes only after its write lands, which is when the server clears the listing and
   // shows a page its owner just shared with the team (teamListingAfterChange).
   const [seenVisibility, setSeenVisibility] = useState(visibility);
@@ -113,7 +113,7 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
         audience={exploreAudience}
         onAudienceChange={setExploreAudience}
         eligible={isOpenPublic || isTeamPage}
-        team={isTeamPage ? { name: teamOrg && teamOrg.id === scope.scopeId ? teamOrg.name : undefined } : undefined}
+        team={isTeamPage ? { name: pageOrg?.name } : undefined}
         teamOffered={scope.tier === 'organization' && visibility === 'private'}
         isOwner={isOwner}
         testIdPrefix="manage-explore-listing"

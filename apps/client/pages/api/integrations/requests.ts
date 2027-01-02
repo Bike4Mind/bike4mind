@@ -1,3 +1,4 @@
+import { requestWorkingOrganizationId } from '@bike4mind/server-utils/organizations/requestWorkingOrganization';
 import { z } from 'zod';
 import { requestableIntegrationIds, type IntegrationId } from '@bike4mind/common';
 import { integrationRequestRepository } from '@bike4mind/database';
@@ -53,7 +54,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
     const integrationId = await parseRequestableId(req.body);
     if (!integrationId) return res.status(400).json({ error: 'Invalid integrationId' });
 
-    const organizationId = req.user?.organizationId ? String(req.user.organizationId) : null;
+    const organizationId = (await requestWorkingOrganizationId(req)) ?? null;
     await integrationRequestRepository.request(String(userId), integrationId, organizationId);
     return res.status(204).end();
   })

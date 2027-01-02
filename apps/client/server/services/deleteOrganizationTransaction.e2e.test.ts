@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { departedMemberSchedulesDb } from '@bike4mind/server-utils/organizations/departedMemberSchedulesDb';
 import mongoose from 'mongoose';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 // createMongoReplSet is not exported from the package barrel / dist; deep-import the source.
@@ -58,6 +59,7 @@ const adapters = {
     groups: groupRepository,
     users: userRepository,
     orgArtifactRoles: orgArtifactRoleRepository,
+    ...departedMemberSchedulesDb,
     userApiKeys: userApiKeyRepository,
     dataLakes: dataLakeRepository,
     dataLakeAccessGrants: dataLakeAccessGrantRepository,

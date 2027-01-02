@@ -1,3 +1,4 @@
+import { UNNAMED_ACCOUNT_PAYER } from './billingOrganization';
 import { z } from 'zod';
 import { ModelIdSchema } from './modelId';
 import { PUBLIC_LAKES_RETRIEVAL_DESCRIPTION, PublicLakeScopeSchema } from './publicLakes';
@@ -113,7 +114,7 @@ export const SessionTurnRequestSchema = z.object({
     .string()
     .nullable()
     .optional()
-    .describe('Organization to bill. `null` bills personal credits; omitted uses the caller default.'),
+    .describe(`Organization to bill. \`null\` bills personal credits; omitted bills ${UNNAMED_ACCOUNT_PAYER}.`),
   client_submitted_at: z
     .number()
     .optional()

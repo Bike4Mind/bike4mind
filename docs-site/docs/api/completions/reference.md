@@ -60,7 +60,7 @@ A successful request is always answered with a server-sent event stream (`text/e
 
 ## Credits
 
-Each request is charged to your personal credit balance, or to your organization's balance when you work under an organization. An organization can also set a per-member credit cap.
+Each request is charged to your personal credit balance unless you send `organization_id` or use an organization-billed API key. The account you select in the web app does not change this. An organization can also set a per-member credit cap.
 
 - **Before the stream opens**, a request you cannot afford fails with HTTP 422 and `errorCode: "insufficient_credits"`. It is never 402.
 - **During the stream**, if credits run out mid-generation, the status is already 200, so the failure arrives as a final in-band `error` event with `code: "insufficient_credits"`.

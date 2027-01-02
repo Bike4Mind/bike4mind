@@ -322,7 +322,7 @@ export const listBobReports = defineTool({
 
 const runsLeftInput = {
   organization_id: organizationIdInput.describe(
-    "Account whose credits to check: an organization id, or null for the key owner's personal account; omit for their home organization."
+    "Account whose credits to check: an organization id, or null for the key owner's personal account; omit for the account they last selected in the web app."
   ),
 };
 
@@ -338,7 +338,7 @@ export const bobRunsLeft = defineTool({
   outputSchema: envelope(z.object({ quota: z.record(z.string(), z.unknown()) })),
   stdioLegacyArgs: camelCaseArgs(runsLeftInput, { organizationId: 'organization_id' }),
   async handler({ organization_id }, ctx) {
-    // The route reads an empty organizationId as the personal account and an absent one as the home organization.
+    // The route reads an empty organizationId as the personal account and an absent one as the saved payer.
     const query = { quota: '', ...(organization_id === undefined ? {} : { organizationId: organization_id ?? '' }) };
     const { error, body } = await read(ctx, 'getBobQuota', { query }, 'Reading Bob runs left');
     if (error) return error;

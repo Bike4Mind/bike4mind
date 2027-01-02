@@ -41,7 +41,6 @@ const handler = baseApi({
         id: String(req.user.id),
         username: (req.user as { username?: string }).username,
         isAdmin: req.user.isAdmin,
-        organizationId: req.user.organizationId ? String(req.user.organizationId) : null,
         createdAt: (req.user as { createdAt?: Date | string | null }).createdAt,
       },
     });

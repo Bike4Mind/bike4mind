@@ -65,6 +65,13 @@ vi.mock('@bike4mind/database', () => ({
   withTransaction,
   warmExchangeAttribution: async () => undefined,
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: {
+    findById: orgFindById,
+    findMembershipOrgIds: async () => ['o1', 'org1', 'homeOrg'],
+    incrementCredits: orgIncrement,
+  },
+}));
 vi.mock('@bike4mind/database/models/billing/CompletionRunModel', () => ({
   completionRunRepository: { claimBudget, releaseClaim },
 }));

@@ -48,6 +48,7 @@ vi.mock('@client/app/contexts/UserSettingsContext', () => ({
   useUserSettings: () => ({ settings: { autoCollapseContent: true, maxVisibleLines: 25 } }),
 }));
 vi.mock('@client/app/hooks/useOfficialPublisherOrg', () => ({ useOfficialPublisherOrg: () => null }));
+vi.mock('@client/app/hooks/data/organizations', () => ({ useGetUserOrganizations: () => ({ data: [] }) }));
 vi.mock('@client/app/utils/filesAPICalls', () => ({ createFabFileOnServerWithUpload: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 

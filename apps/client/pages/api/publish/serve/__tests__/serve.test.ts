@@ -37,6 +37,8 @@ const {
   signing: { enabled: false },
 }));
 
+const viewer = vi.hoisted(() => ({ orgIds: [] as string[] }));
+
 // baseApi mock: callable chain routed by req.method; .use() no-op; last fn per verb is handler.
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => {
@@ -103,6 +105,7 @@ vi.mock('@bike4mind/database', () => ({
   Project: {
     findOne: (...a: unknown[]) => ({ select: () => ({ lean: () => Promise.resolve(mockProjectFindOne(...a)) }) }),
   },
+  organizationRepository: { findMembershipOrgIds: async () => viewer.orgIds },
   User: {
     findById: (...a: unknown[]) => ({ select: () => ({ lean: () => Promise.resolve(mockUserFindById(...a)) }) }),
   },
@@ -187,6 +190,7 @@ const run = (
     accept,
   }: RunOpts = {}
 ) => {
+  viewer.orgIds = user?.memberOf ? [user.memberOf] : [];
   const query: Record<string, unknown> = { path: segments };
   if (download) query.download = '1';
   if (sign) query.sign = '1';
@@ -988,7 +992,7 @@ describe('GET /api/publish/serve - reply embedded HTML artifact (#708)', () => {
       scopeId: 'org_42',
     });
     mockArtifactFindOne.mockReturnValue(gated);
-    const { res, promise } = run(['r', 'r-org-html'], { user: { id: 'member', organizationId: 'org_42' } });
+    const { res, promise } = run(['r', 'r-org-html'], { user: { id: 'member', memberOf: 'org_42' } });
     await promise;
 
     expect(res._getStatusCode()).toBe(200);
@@ -1168,7 +1172,7 @@ describe('GET /api/publish/serve - inline artifact fallback and lead-artifact he
       ...over,
     });
 
-  const member = { id: 'member', organizationId: 'org_42' };
+  const member = { id: 'member', memberOf: 'org_42' };
 
   it('inlines a script-free artifact as srcdoc on a Bearer-gated reply (the shell ?raw=1 re-fetch)', async () => {
     mockArtifactFindOne.mockReturnValue(gatedReply());
@@ -1352,7 +1356,7 @@ describe('GET /api/publish/serve - fabfile embedded HTML artifact (#722)', () =>
       scopeId: 'org_42',
     });
     mockArtifactFindOne.mockReturnValue(gated);
-    const { res, promise } = run(['f', 'f-org-html'], { user: { id: 'member', organizationId: 'org_42' } });
+    const { res, promise } = run(['f', 'f-org-html'], { user: { id: 'member', memberOf: 'org_42' } });
     await promise;
 
     expect(res._getStatusCode()).toBe(200);
@@ -1438,7 +1442,7 @@ describe('GET /api/publish/serve - reply/fabfile organization visibility', () =>
 
   it('serves an org reply to a same-org member (200)', async () => {
     mockArtifactFindOne.mockReturnValue(orgReply());
-    const { res, promise } = run(['r', 'r-org'], { user: { id: 'someone-else', organizationId: 'org_42' } });
+    const { res, promise } = run(['r', 'r-org'], { user: { id: 'someone-else', memberOf: 'org_42' } });
     await promise;
     expect(res._getStatusCode()).toBe(200);
     expect(res._getData() as string).toContain('Org only');
@@ -1446,7 +1450,7 @@ describe('GET /api/publish/serve - reply/fabfile organization visibility', () =>
 
   it('403s an org reply for a viewer in a different org', async () => {
     mockArtifactFindOne.mockReturnValue(orgReply());
-    const { res, promise } = run(['r', 'r-org'], { user: { id: 'someone-else', organizationId: 'org_99' } });
+    const { res, promise } = run(['r', 'r-org'], { user: { id: 'someone-else', memberOf: 'org_99' } });
     await promise;
     expect(res._getStatusCode()).toBe(403);
   });
@@ -1465,7 +1469,7 @@ describe('GET /api/publish/serve - reply/fabfile organization visibility', () =>
     mockArtifactFindOne.mockReturnValue(
       orgReply({ publicId: 'f-org', source: { kind: 'fabfile' }, renderedBody: 'org file body', slug: 'f-org' })
     );
-    const { res, promise } = run(['f', 'f-org'], { user: { id: 'someone-else', organizationId: 'org_42' } });
+    const { res, promise } = run(['f', 'f-org'], { user: { id: 'someone-else', memberOf: 'org_42' } });
     await promise;
     expect(res._getStatusCode()).toBe(200);
     expect(res._getData() as string).toContain('org file body');
@@ -1475,7 +1479,7 @@ describe('GET /api/publish/serve - reply/fabfile organization visibility', () =>
     mockArtifactFindOne.mockReturnValue(
       orgReply({ publicId: 'f-org', source: { kind: 'fabfile' }, renderedBody: 'org file body', slug: 'f-org' })
     );
-    const { res, promise } = run(['f', 'f-org'], { user: { id: 'someone-else', organizationId: 'org_99' } });
+    const { res, promise } = run(['f', 'f-org'], { user: { id: 'someone-else', memberOf: 'org_99' } });
     await promise;
     expect(res._getStatusCode()).toBe(403);
   });
@@ -1535,7 +1539,7 @@ describe('GET /api/publish/serve - gated reply/fabfile loader shell', () => {
 
   it('renders the reply for a gated ?raw=1 fetch from a same-org member (the shell re-fetch)', async () => {
     mockArtifactFindOne.mockReturnValue(gatedReply());
-    const { res, promise } = run(['r', 'r-gated'], { raw: true, user: { id: 'member', organizationId: 'org_42' } });
+    const { res, promise } = run(['r', 'r-gated'], { raw: true, user: { id: 'member', memberOf: 'org_42' } });
     await promise;
     expect(res._getStatusCode()).toBe(200);
     const data = res._getData() as string;
@@ -1547,7 +1551,7 @@ describe('GET /api/publish/serve - gated reply/fabfile loader shell', () => {
 
   it('does NOT return the shell for a gated reply when authed-but-outside-org (stays 403)', async () => {
     mockArtifactFindOne.mockReturnValue(gatedReply());
-    const { res, promise } = run(['r', 'r-gated'], { user: { id: 'outsider', organizationId: 'org_99' } });
+    const { res, promise } = run(['r', 'r-gated'], { user: { id: 'outsider', memberOf: 'org_99' } });
     await promise;
     expect(res._getStatusCode()).toBe(403);
     expect(res._getData() as string).not.toContain('b4m-frame');
@@ -3518,7 +3522,7 @@ describe('GET /api/publish/serve - ?export= content export (issue #1142)', () =>
     mockArtifactFindOne.mockReturnValue(
       publicReply({ visibility: 'organization', tier: 'organization', scopeId: 'org_1' })
     );
-    const { res, promise } = run(['r', 'rexp'], { exportAs: 'md', user: { id: 'other', organizationId: 'org_9' } });
+    const { res, promise } = run(['r', 'rexp'], { exportAs: 'md', user: { id: 'other', memberOf: 'org_9' } });
     await promise;
     expect(res._getStatusCode()).toBe(403);
   });
@@ -3527,7 +3531,7 @@ describe('GET /api/publish/serve - ?export= content export (issue #1142)', () =>
     mockArtifactFindOne.mockReturnValue(
       publicReply({ visibility: 'organization', tier: 'organization', scopeId: 'org_1' })
     );
-    const { res, promise } = run(['r', 'rexp'], { exportAs: 'md', user: { id: 'other', organizationId: 'org_1' } });
+    const { res, promise } = run(['r', 'rexp'], { exportAs: 'md', user: { id: 'other', memberOf: 'org_1' } });
     await promise;
     expect(res._getStatusCode()).toBe(200);
     expect(res._getData() as string).toContain('Some *markdown* body.');
@@ -3563,7 +3567,7 @@ describe('GET /api/publish/serve - ?export= content export (issue #1142)', () =>
     mockArtifactFindOne.mockReturnValue(
       publicReply({ visibility: 'organization', tier: 'organization', scopeId: 'org_1' })
     );
-    const gated = run(['r', 'rexp'], { exportAs: 'md', user: { id: 'other', organizationId: 'org_1' } });
+    const gated = run(['r', 'rexp'], { exportAs: 'md', user: { id: 'other', memberOf: 'org_1' } });
     await gated.promise;
     expect(gated.res.getHeader('Cache-Control')).toContain('no-store');
   });
@@ -3621,7 +3625,7 @@ describe('GET /api/publish/serve - export affordances on the viewer surfaces (is
     mockArtifactFindOne.mockReturnValue(
       publicReply({ visibility: 'organization', tier: 'organization', scopeId: 'org_1' })
     );
-    const { res, promise } = run(['r', 'rexp'], { user: { id: 'other', organizationId: 'org_1' } });
+    const { res, promise } = run(['r', 'rexp'], { user: { id: 'other', memberOf: 'org_1' } });
     await promise;
 
     expect(res._getStatusCode()).toBe(200);
@@ -3690,7 +3694,7 @@ describe('GET /api/publish/serve - export affordances on the viewer surfaces (is
   it('omits the bundle export affordance for a Bearer-gated bundle', async () => {
     mockArtifactFindOne.mockReturnValue(bundle({ visibility: 'organization', tier: 'organization', scopeId: 'org_1' }));
     mockDownload.mockResolvedValue(Buffer.from('<html><body><h1>Hi</h1></body></html>'));
-    const { res, promise } = run(['u', 'org_1', 'my-slug'], { user: { id: 'other', organizationId: 'org_1' } });
+    const { res, promise } = run(['u', 'org_1', 'my-slug'], { user: { id: 'other', memberOf: 'org_1' } });
     await promise;
 
     expect(res._getStatusCode()).toBe(200);
@@ -3804,7 +3808,7 @@ describe('GET /api/publish/serve - sign-up gate is for anonymous viewers of open
 
   it('omits the gate for a same-org colleague on an organization reply', async () => {
     mockArtifactFindOne.mockReturnValue(reply({ visibility: 'organization', tier: 'organization', scopeId: 'org_42' }));
-    const { res, promise } = run(['r', 'r-gate'], { user: { id: 'colleague', organizationId: 'org_42' }, raw: true });
+    const { res, promise } = run(['r', 'r-gate'], { user: { id: 'colleague', memberOf: 'org_42' }, raw: true });
     await promise;
     expect(res._getStatusCode()).toBe(200);
     expect(res._getData() as string).toContain('Hello');
@@ -3872,7 +3876,7 @@ describe('GET /api/publish/serve - sign-up gate is for anonymous viewers of open
     );
     mockDownload.mockResolvedValue(await bakedBundleBytes());
     const { res, promise } = run(['u', 'org_42', 'my-slug'], {
-      user: { id: 'colleague', organizationId: 'org_42' },
+      user: { id: 'colleague', memberOf: 'org_42' },
       raw: true,
     });
     await promise;

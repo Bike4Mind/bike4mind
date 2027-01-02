@@ -1,5 +1,6 @@
 import {
   cacheRepository,
+  organizationRepository,
   type RecordShadowDetectionInput,
   shadowDetectionRepository,
   UsageEvent,
@@ -180,7 +181,7 @@ export function liveFastKeyFarmingDeps(): FastKeyFarmingDeps {
       const age = now.getTime() - user.createdAt.getTime();
       if (age < FAST_KEY_FARMING_MIN_AGE_MS || age > FAST_KEY_FARMING_MAX_AGE_MS) return null;
       const signedUpAt = user.createdAt;
-      const [mfa, firstKey, nonApiUsageEvents, plans] = await Promise.all([
+      const [mfa, firstKey, nonApiUsageEvents, plans, memberOrgIds] = await Promise.all([
         UserAuthAuditLogModel.findOne({ userId, event: 'mfa_enrolled' }, { createdAt: 1 })
           .sort({ createdAt: 1 })
           .lean<{ createdAt: Date }>(),
@@ -190,10 +191,11 @@ export function liveFastKeyFarmingDeps(): FastKeyFarmingDeps {
         // Only key-authenticated events carry apiKeyId, so its absence marks usage outside the API.
         UsageEvent.countDocuments({ userId, createdAt: { $gte: signedUpAt }, apiKeyId: null }),
         getActiveSubscriptionsForUser(userId),
+        organizationRepository.findMembershipOrgIds(userId),
       ]);
       return {
         signedUpAt,
-        selfServeFree: !user.organizationId && plans.length === 0,
+        selfServeFree: !user.organizationId && memberOrgIds.length === 0 && plans.length === 0,
         mfaEnrolledAt: mfa?.createdAt ?? null,
         firstApiKeyAt: firstKey?.createdAt ?? null,
         nonApiUsageEvents,

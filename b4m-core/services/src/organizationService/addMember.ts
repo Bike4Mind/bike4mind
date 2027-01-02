@@ -102,22 +102,7 @@ export async function addMember(user: IUserDocument, parameters: AddMemberParame
     name: userToAdd.name,
   });
 
-  // Establish the selected-org display preference on the user document. This is
-  // the field the UI reads for the active-org switcher; lake authorization reads
-  // the membership set via findMembershipOrgIds (#1674), not this pointer. Without
-  // this, members added via this path stay organizationId: null and have no org
-  // selected in the UI - the same defect fixed for invite acceptance in
-  // sharingService/accept.ts.
-  //
-  // Only ever FILLS a vacant pointer, never repoints one. Being added to a second org is not
-  // consent to be moved out of the one you are working in: overwriting would silently switch the
-  // target's active-org billing and team prompt context out from under them mid-session. Adding
-  // them to the roster is the administrator's call; which org they are currently acting in is
-  // theirs, and they change it through the switcher.
-  if (!userToAdd.organizationId) {
-    userToAdd.organizationId = organizationId;
-    await db.users.update({ id: userToAdd.id, organizationId });
-  }
+  if (await db.users.fillPayerOnJoin(userToAdd.id, organizationId)) userToAdd.organizationId = organizationId;
 
   if (isNewMember) {
     await notifyOrgEvent({ type: 'member_joined', organizationId, userId: userToAdd.id, actorUserId: user.id });

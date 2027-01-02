@@ -28,6 +28,7 @@ const mockAddMessageToSession = vi.fn();
 
 vi.mock('../../di/registry', () => ({
   getSlackDeps: () => ({
+    organizations: { resolve: async () => ({ payerOrgId: 'org-payer', settingsOrgId: 'org-workspace' }) },
     sessionManager: {
       createSession: mockCreateSession,
       addMessageToSession: mockAddMessageToSession,
@@ -356,7 +357,13 @@ describe('WorkflowStepHandler', () => {
       // triggerAIProcessing is fire-and-forget, so the invoke lands after the handler resolves.
       await vi.waitFor(() => expect(vi.mocked(ChatCompletionInvoke).mock.results).toHaveLength(1));
       const { invoke } = vi.mocked(ChatCompletionInvoke).mock.results[0].value as { invoke: Mock };
-      expect(invoke).toHaveBeenCalledWith(expect.objectContaining({ authOrigin: 'internal' }));
+      expect(invoke).toHaveBeenCalledWith(
+        expect.objectContaining({
+          authOrigin: 'internal',
+          workingOrganizationId: 'org-workspace',
+          body: expect.objectContaining({ organizationId: 'org-payer' }),
+        })
+      );
     });
 
     // The prompt is builder-authored and the reply is a workflow output, so the run must not see

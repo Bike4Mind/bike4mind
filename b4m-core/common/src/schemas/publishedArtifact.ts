@@ -22,6 +22,9 @@ import { CitableSourceSchema } from './promptMeta';
 
 // ─── Scope ──────────────────────────────────────────────────────────────────
 
+/** Refusal `code` when a page would be shared with an organization its publisher does not currently belong to. */
+export const NOT_ORGANIZATION_MEMBER_CODE = 'not_organization_member';
+
 export const PublishScopeTierSchema = z.enum(['user', 'project', 'organization']);
 export type PublishScopeTier = z.infer<typeof PublishScopeTierSchema>;
 

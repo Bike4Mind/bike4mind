@@ -9,8 +9,8 @@ import type { PublishVisibility } from '@bike4mind/common';
  * Non-admin can see an artifact when it isn't soft-deleted AND:
  *   (a) ownerId === user.id        - your own, regardless of visibility or gate
  *   (b) visibility === 'public'    - anyone, UNLESS it carries an accessGate
- *   (c) visibility === 'organization' AND it belongs to your org (an org-tier page) or is shared
- *       with it (a user or project page's recorded organizationId, see organizationAudience.ts)
+ *   (c) visibility === 'organization' AND it belongs to one of your orgs (an org-tier page) or is shared
+ *       with one (a user or project page's recorded organizationId, see organizationAudience.ts)
  *   (d) visibility === 'project'   AND it belongs to one of your projects
  * Admins see everything (null filter = no restriction).
  *
@@ -22,8 +22,8 @@ import type { PublishVisibility } from '@bike4mind/common';
 export interface BuildListFilterInput {
   userId: string;
   isAdmin: boolean;
-  /** The user's organization id (Organization._id as string), if any. */
-  userOrganizationId?: string | null;
+  /** Every organization the user currently belongs to (Organization._id as string). */
+  userOrganizationIds?: string[];
   /** Project ids the user can access, if resolved. */
   userProjectIds?: string[];
 }
@@ -38,17 +38,17 @@ export function buildListVisibilityFilter(input: BuildListFilterInput): { $or: A
     { visibility: 'public' satisfies PublishVisibility, accessGate: null },
   ];
 
-  if (input.userOrganizationId) {
-    // Organization-visible artifacts published under the user's org scope.
+  if (input.userOrganizationIds && input.userOrganizationIds.length > 0) {
+    // Organization-visible artifacts published under one of the user's org scopes.
     clauses.push({
       visibility: 'organization' satisfies PublishVisibility,
       tier: 'organization',
-      scopeId: input.userOrganizationId,
+      scopeId: { $in: input.userOrganizationIds },
     });
     clauses.push({
       visibility: 'organization' satisfies PublishVisibility,
       tier: { $ne: 'organization' },
-      organizationId: input.userOrganizationId,
+      organizationId: { $in: input.userOrganizationIds },
     });
   }
 

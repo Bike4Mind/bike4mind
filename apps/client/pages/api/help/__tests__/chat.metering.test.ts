@@ -77,7 +77,7 @@ vi.mock('@bike4mind/database', async () => ({
   apiKeyRepository: {},
   usageEventRepository: { record: async () => undefined },
   creditTransactionRepository: {},
-  organizationRepository: { findById: m.findOrg },
+  organizationRepository: { findById: m.findOrg, findMembershipOrgIds: async () => ['o1'] },
   userRepository: {},
 }));
 vi.mock('@bike4mind/utils', async importOriginal => ({
@@ -92,7 +92,7 @@ vi.mock('@bike4mind/utils/settings', async importOriginal => ({
 }));
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
-  organizationRepository: { findById: m.findOrg },
+  organizationRepository: { findById: m.findOrg, findMembershipOrgIds: async () => ['o1'] },
 }));
 vi.mock('@bike4mind/services', async () => ({
   ...(await import('@bike4mind/services/billing/completionMeter')),

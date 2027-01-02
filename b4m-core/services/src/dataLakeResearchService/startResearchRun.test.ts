@@ -72,12 +72,14 @@ const makeAdapters = (
       disputePending?: boolean;
     } | null;
     organization?: { id: string; currentCredits?: number } | null;
+    memberOrgIds?: string[];
     freeze?: { scopeType: 'User' | 'Organization' | 'apiKey'; frozenAt: Date } | null;
   } = {}
 ) => {
   const configs = {
     findByIdInLake: vi.fn(async () => (overrides.config === undefined ? storedConfig() : overrides.config)),
     recordRunStarted: vi.fn(async () => {}),
+    pauseSchedule: vi.fn(async () => {}),
   };
   const runs = {
     createRun: vi.fn(async (input: unknown) => ({ id: 'run-1', ...(input as object) })),
@@ -93,6 +95,7 @@ const makeAdapters = (
   const users = { findById: vi.fn(async () => (overrides.owner === undefined ? fundedOwner() : overrides.owner)) };
   const organizations = {
     findById: vi.fn(async () => (overrides.organization === undefined ? null : overrides.organization)),
+    findMembershipOrgIds: vi.fn(async () => overrides.memberOrgIds ?? ['org-1']),
   };
   const spendFreezes = { findActiveForSubject: vi.fn(async () => overrides.freeze ?? null) };
   const adapters = {
@@ -181,6 +184,51 @@ describe('startResearchRun', () => {
     expect(runs.createRun).not.toHaveBeenCalled();
 
     await expect(startResearchRun('config-1', lake(), onDemand(), adapters)).resolves.toMatchObject({ id: 'run-1' });
+  });
+
+  describe('who pays', () => {
+    const org = { id: 'org-1', currentCredits: 1_000_000 };
+
+    it.each([
+      ['the account stored on the schedule', { payerOrganizationId: 'org-1' }, null, 'org-1'],
+      ['personal credits stored on the schedule', { payerOrganizationId: null }, 'org-1', null],
+      ["the owner's saved payer for a schedule stored without one", {}, 'org-1', 'org-1'],
+    ])('bills a scheduled run to %s', async (_label, stored, saved, expected) => {
+      const { adapters, runs } = makeAdapters({
+        config: storedConfig(stored),
+        owner: fundedOwner({ organizationId: saved }),
+        organization: org,
+      });
+      await startResearchRun('config-1', lake(), PERIODIC, adapters);
+      expect(runs.createRun.mock.calls[0][0]).toMatchObject({ payerOrganizationId: expected });
+    });
+
+    it.each([
+      ['payer', { payerOrganizationId: 'org-1' }],
+      ['working organization', { payerOrganizationId: null, workingOrganizationId: 'org-1' }],
+    ])('pauses a schedule whose owner left its %s, and starts nothing', async (_label, stored) => {
+      const { adapters, configs, runs, record } = makeAdapters({
+        config: storedConfig(stored),
+        owner: fundedOwner(),
+        memberOrgIds: [],
+      });
+      await expect(startResearchRun('config-1', lake(), PERIODIC, adapters)).rejects.toMatchObject({
+        reason: 'schedule_paused',
+      });
+      expect(configs.pauseSchedule).toHaveBeenCalledExactlyOnceWith('config-1', LAKE);
+      expect(record).toHaveBeenCalledOnce();
+      expect(runs.createRun).not.toHaveBeenCalled();
+    });
+
+    it('runs on demand on the account the owner selected, and refuses one they do not belong to', async () => {
+      const { adapters, runs } = makeAdapters({ owner: fundedOwner(), organization: org });
+      await startResearchRun('config-1', lake(), { ...onDemand(), payerOrganizationId: 'org-1' }, adapters);
+      expect(runs.createRun.mock.calls[0][0]).toMatchObject({ payerOrganizationId: 'org-1' });
+      await expect(
+        startResearchRun('config-1', lake(), { ...onDemand(), payerOrganizationId: 'org-2' }, adapters)
+      ).rejects.toThrow(/do not belong/);
+      expect(runs.createRun).toHaveBeenCalledOnce();
+    });
   });
 
   it('refuses a second concurrent run for the same lake', async () => {

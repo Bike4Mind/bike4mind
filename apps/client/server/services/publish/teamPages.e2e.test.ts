@@ -34,7 +34,7 @@ import { checkVisibility } from './checkVisibility';
 import { addExploreReaction } from './exploreReactions';
 import { listExplorePages, listPublicExplorePages } from './listExplorePages';
 import { updatePublishedPage, type PublishedPagePatch } from './managePublishedPages';
-import { viewerTeamId } from './viewerTeam';
+import { viewerTeamIds } from './viewerTeam';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -107,7 +107,7 @@ async function signedIn(userId: string) {
 /** What GET /api/explore does for a signed-in viewer. */
 async function openTab(viewerId: string, raw: Record<string, string> = { tab: 'team' }) {
   const query = ExploreQuerySchema.parse(raw) as ExploreQuery;
-  return listExplorePages({ viewerId, teamId: await viewerTeamId(await signedIn(viewerId)), query });
+  return listExplorePages({ viewerId, teamIds: await viewerTeamIds(await signedIn(viewerId)), query });
 }
 const ids = (result: { items: Array<{ publicId: string }> }) => result.items.map(item => item.publicId);
 const stored = async (publicId: string) => (await PublishedArtifact.findOne({ publicId }).lean())!;
@@ -126,7 +126,8 @@ describe('who sees team pages', () => {
     const result = await openTab(viewer);
 
     expect(ids(result)).toEqual([newer, older]);
-    expect(result.teamId).toBe(team);
+    expect(result.teamIds).toEqual([team]);
+    expect(result.items[0]).not.toHaveProperty('organization');
     expect(result).not.toHaveProperty('rail');
     expect(ids(await openTab(viewer, { tab: 'team', lens: 'hot' }))).toEqual([older, newer]);
   });
@@ -147,7 +148,7 @@ describe('who sees team pages', () => {
       await setCurrentTeam(viewer, team);
       const result = await openTab(viewer);
       expect(ids(result)).toEqual([]);
-      expect(result).not.toHaveProperty('teamId');
+      expect(result).not.toHaveProperty('teamIds');
     }
   });
 
@@ -237,7 +238,7 @@ describe('reacting to a team page', () => {
           publicId,
           userId,
           type: EXPLORE_REACTION_TYPES[0],
-          teamId: await viewerTeamId(await signedIn(userId)),
+          teamIds: await viewerTeamIds(await signedIn(userId)),
         })
       ).status;
 
@@ -262,18 +263,27 @@ describe('when people and teams change', () => {
     expect(await openTab(viewer)).toEqual({ items: [], nextSkip: null });
   });
 
-  it('a viewer who switches team sees the new team only, under its id', async () => {
-    const [north, south] = [await makeTeam('North'), await makeTeam('South')];
+  it('a viewer in several teams sees the pages of each, named, whatever account they use', async () => {
+    const [north, south, east] = [await makeTeam('North'), await makeTeam('South'), await makeTeam('East')];
     const viewer = await member(north);
+    await join(viewer, south);
     const northPage = await makePage(await member(north), north);
     const southPage = await makePage(await member(south), south);
-    expect(await openTab(viewer)).toMatchObject({ teamId: north, items: [{ publicId: northPage }] });
+    await makePage(await member(east), east);
 
-    await join(viewer, south);
-
-    const result = await openTab(viewer);
-    expect(result.teamId).toBe(south);
-    expect(ids(result)).toEqual([southPage]);
+    for (const account of [north, null]) {
+      await setCurrentTeam(viewer, account);
+      const result = await openTab(viewer);
+      expect(result.teamIds?.toSorted()).toEqual([north, south].toSorted());
+      expect(result.items.map(({ publicId, organization }) => [publicId, organization])).toEqual([
+        [northPage, { id: north, name: 'North' }],
+        [southPage, { id: south, name: 'South' }],
+      ]);
+      for (const publicId of [northPage, southPage]) {
+        const page = (await stored(publicId)) as never;
+        expect(await checkVisibility(page, (await signedIn(viewer)) as never)).toEqual({ ok: true });
+      }
+    }
   });
 
   it("an author's pages stay listed under the person who takes them over, who can turn them off", async () => {

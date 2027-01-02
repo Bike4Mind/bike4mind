@@ -367,8 +367,12 @@ it('surfaces a stale claim when dispatch ownership was never acknowledged to the
   });
   expect(h.complete).not.toHaveBeenCalled();
 });
-it('does not dispatch when the organization cannot be attributed', async () => {
-  await Organization.deleteOne({ _id: orgId });
+it('does not dispatch when the organization disappears after it was chosen to pay', async () => {
+  const getSettingsValue = adminSettingsRepository.getSettingsValue.bind(adminSettingsRepository);
+  vi.spyOn(adminSettingsRepository, 'getSettingsValue').mockImplementationOnce(async (...args) => {
+    await Organization.deleteOne({ _id: orgId });
+    return getSettingsValue(...args);
+  });
   await expect(run()).rejects.toThrow('organization is unavailable');
   expect(h.complete).not.toHaveBeenCalled();
   expect(await countEvents()).toBe(0);

@@ -31,6 +31,7 @@ const h = vi.hoisted(() => ({
   loadActiveLakeGrants: vi.fn(),
   resolveEffectiveOwnerIds: vi.fn(),
   findIdsWithAdminRights: vi.fn(),
+  findMembershipOrgIds: vi.fn(),
   findConfig: vi.fn(),
   recordFeedCursor: vi.fn(),
   ssrfSafeDownload: vi.fn(),
@@ -48,7 +49,11 @@ vi.mock('@bike4mind/database', () => ({
   usageEventRepository: {},
   creditTransactionRepository: {},
   userRepository: { findById: h.findUserById },
-  organizationRepository: { findById: h.findOrgById, findIdsWithAdminRights: h.findIdsWithAdminRights },
+  organizationRepository: {
+    findById: h.findOrgById,
+    findIdsWithAdminRights: h.findIdsWithAdminRights,
+    findMembershipOrgIds: h.findMembershipOrgIds,
+  },
   spendFreezeRepository: { findActiveForSubject: h.findActiveFreeze },
   dataLakeRepository: { findById: h.findLakeById },
   dataLakeResearchRunRepository: {
@@ -200,6 +205,7 @@ beforeEach(() => {
   h.loadActiveLakeGrants.mockResolvedValue([]);
   h.resolveEffectiveOwnerIds.mockReturnValue(['owner-1']);
   h.findIdsWithAdminRights.mockResolvedValue(['org-7']);
+  h.findMembershipOrgIds.mockResolvedValue(['org-1', 'org-7']);
   h.findConfig.mockResolvedValue(liveConfig());
   h.autoApprove.mockResolvedValue({ outcome: 'admitted' });
   h.recordFeedCursor.mockResolvedValue(true);
@@ -262,6 +268,29 @@ describe('runLakeResearch', () => {
 
     expect(h.findActiveFreeze).toHaveBeenCalledWith({ userId: 'owner-1', organizationId: null, apiKeyId: null });
     expect(h.executeResearchRun).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['its owner left the paying organization', [], { id: 'org-7' }],
+    ['the paying organization is gone', ['org-7'], null],
+  ])('fails with nothing spent, never on personal credits, when %s', async (_label, memberOrgIds, organization) => {
+    h.claimForExecution.mockResolvedValue(claimedRun({ payerOrganizationId: 'org-7' }));
+    h.findUserById.mockResolvedValue({ id: 'owner-1', organizationId: 'org-1' });
+    h.findMembershipOrgIds.mockResolvedValue(memberOrgIds);
+    h.findOrgById.mockResolvedValue(organization);
+
+    expect(await runLakeResearch('run-1', logger)).toEqual({ claimed: true });
+
+    expect(h.executeResearchRun).not.toHaveBeenCalled();
+    expect(h.recordOperationalUsage).not.toHaveBeenCalled();
+    expect(h.settleRun).toHaveBeenCalledWith('run-1', expect.objectContaining({ status: 'failed', spentMicroUsd: 0 }));
+  });
+
+  it('bills personal credits stored on the run over the saved payer', async () => {
+    h.claimForExecution.mockResolvedValue(claimedRun({ payerOrganizationId: null }));
+    h.findUserById.mockResolvedValue({ id: 'owner-1', organizationId: 'org-7' });
+    await runLakeResearch('run-1', logger);
+    expect(h.findActiveFreeze).toHaveBeenCalledWith({ userId: 'owner-1', organizationId: null, apiKeyId: null });
   });
 
   it('settles and rethrows when the billed org read fails, without searching', async () => {

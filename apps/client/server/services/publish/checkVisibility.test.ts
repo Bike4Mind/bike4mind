@@ -2,10 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { checkVisibility, type VisibilityCheckArtifact } from './checkVisibility';
 import type { PublishUser } from './checkScopePermission';
 
-const { mockUserFindById, projectFindOne, mockOrgFindById } = vi.hoisted(() => ({
+const { mockUserFindById, projectFindOne, mockOrgFindById, findMembershipOrgIds } = vi.hoisted(() => ({
   mockUserFindById: vi.fn(),
   projectFindOne: vi.fn(),
   mockOrgFindById: vi.fn(),
+  findMembershipOrgIds: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -15,6 +16,7 @@ vi.mock('@bike4mind/database', () => ({
     }),
   },
   Project: { findOne: (...a: unknown[]) => projectFindOne(...a) },
+  organizationRepository: { findMembershipOrgIds },
   Organization: {
     findById: (...a: unknown[]) => ({
       select: () => ({ lean: () => Promise.resolve(mockOrgFindById(...a)) }),
@@ -38,11 +40,17 @@ const artifact = (over: Partial<VisibilityCheckArtifact> = {}): VisibilityCheckA
 const user = (over: Partial<PublishUser> = {}): PublishUser => ({
   id: 'viewer1',
   isAdmin: false,
-  organizationId: null,
   ...over,
 });
 
+// The viewer belongs to these organizations and no others.
+const memberOf = (...orgIds: string[]) => findMembershipOrgIds.mockResolvedValue(orgIds);
+
 describe('checkVisibility', () => {
+  beforeEach(() => {
+    findMembershipOrgIds.mockReset().mockResolvedValue([]);
+  });
+
   it('allows anyone (even anonymous) to view a public artifact', async () => {
     expect(await checkVisibility(artifact({ visibility: 'public' }), undefined)).toEqual({ ok: true });
   });
@@ -61,17 +69,19 @@ describe('checkVisibility', () => {
 
   describe('organization visibility (org-tier stores org id as scopeId)', () => {
     it('allows a same-org member (viewer org matches scopeId)', async () => {
+      memberOf('org_42');
       const r = await checkVisibility(
         artifact({ visibility: 'organization', tier: 'organization', scopeId: 'org_42', ownerId: 'someone-else' }),
-        user({ organizationId: 'org_42' })
+        user()
       );
       expect(r).toEqual({ ok: true });
     });
 
     it('403s a viewer whose org does not match the scopeId', async () => {
+      memberOf('org_99');
       const r = await checkVisibility(
         artifact({ visibility: 'organization', tier: 'organization', scopeId: 'org_42', ownerId: 'someone-else' }),
-        user({ organizationId: 'org_99' })
+        user()
       );
       expect(r).toMatchObject({ ok: false, status: 403 });
     });
@@ -79,18 +89,19 @@ describe('checkVisibility', () => {
     it('403s a viewer with no org', async () => {
       const r = await checkVisibility(
         artifact({ visibility: 'organization', tier: 'organization', scopeId: 'org_42', ownerId: 'someone-else' }),
-        user({ organizationId: null })
+        user()
       );
       expect(r).toMatchObject({ ok: false, status: 403 });
     });
 
     it('does not authorize by a user-tier record whose scopeId is the owner id (the pre-fix 403 case)', async () => {
+      memberOf('org_42');
       // A user-tier record marked org visibility has scopeId = owner user id, never a viewer's
       // org id - so an org member must still 403. #174 fixes this by publishing org tier, not by
       // loosening the gate.
       const r = await checkVisibility(
         artifact({ visibility: 'organization', scopeId: 'owner1', ownerId: 'owner1' }),
-        user({ id: 'viewer1', organizationId: 'org_42' })
+        user({ id: 'viewer1' })
       );
       expect(r).toMatchObject({ ok: false, status: 403 });
     });
@@ -98,33 +109,37 @@ describe('checkVisibility', () => {
 
   describe('organization visibility on a user or project page (recorded organizationId)', () => {
     it.each(['user', 'project'] as const)('admits a member of the recorded org on a %s page', async tier => {
+      memberOf('org_42');
       const page = artifact({ visibility: 'organization', tier, scopeId: 'scope1', organizationId: 'org_42' });
-      expect(await checkVisibility(page, user({ organizationId: 'org_42' }))).toEqual({ ok: true });
+      expect(await checkVisibility(page, user())).toEqual({ ok: true });
     });
 
     it('403s a viewer whose org is not the recorded one', async () => {
+      memberOf('org_99');
       const page = artifact({ visibility: 'organization', organizationId: 'org_42' });
-      expect(await checkVisibility(page, user({ organizationId: 'org_99' }))).toMatchObject({ ok: false, status: 403 });
+      expect(await checkVisibility(page, user())).toMatchObject({ ok: false, status: 403 });
     });
 
     it('403s a viewer with no org', async () => {
       const page = artifact({ visibility: 'organization', organizationId: 'org_42' });
-      expect(await checkVisibility(page, user({ organizationId: null }))).toMatchObject({ ok: false, status: 403 });
+      expect(await checkVisibility(page, user())).toMatchObject({ ok: false, status: 403 });
     });
 
     it('admits nobody else to a private page that still carries an org', async () => {
+      memberOf('org_42');
       const page = artifact({ visibility: 'private', organizationId: 'org_42' });
-      expect(await checkVisibility(page, user({ organizationId: 'org_42' }))).toMatchObject({ ok: false, status: 403 });
+      expect(await checkVisibility(page, user())).toMatchObject({ ok: false, status: 403 });
     });
 
     it('reads only scopeId on an organization-tier page', async () => {
+      memberOf('org_99');
       const page = artifact({
         visibility: 'organization',
         tier: 'organization',
         scopeId: 'org_42',
         organizationId: 'org_99',
       });
-      expect(await checkVisibility(page, user({ organizationId: 'org_99' }))).toMatchObject({ ok: false, status: 403 });
+      expect(await checkVisibility(page, user())).toMatchObject({ ok: false, status: 403 });
     });
   });
 
@@ -141,9 +156,9 @@ describe('checkVisibility', () => {
       expect(await checkVisibility(orgPage, user({ id: 'owner1' }))).toEqual({ ok: true });
     });
 
-    it('refuses an owner who has left the org, even with a stale organizationId pointer', async () => {
+    it('refuses an owner who has left the org', async () => {
       mockOrgFindById.mockResolvedValue({ userId: 'boss', users: [] });
-      const r = await checkVisibility(orgPage, user({ id: 'owner1', organizationId: 'org_other' }));
+      const r = await checkVisibility(orgPage, user({ id: 'owner1' }));
       expect(r).toMatchObject({ ok: false, status: 403 });
     });
 

@@ -1,4 +1,5 @@
 import React from 'react';
+import { Box } from '@mui/joy';
 import { ExploreCardSkeleton } from './ExploreStates';
 
 /** Up to four cards in a row. min() keeps one column on a phone narrower than the card's minimum. */
@@ -21,5 +22,16 @@ export function SkeletonCards({ count }: { count: number }) {
         </li>
       ))}
     </>
+  );
+}
+
+const INITIAL_SKELETONS = 8;
+
+/** The card grid before its first pages arrive. */
+export function ExploreGridLoading() {
+  return (
+    <Box component="ul" sx={gridSx} data-testid="explore-loading">
+      <SkeletonCards count={INITIAL_SKELETONS} />
+    </Box>
   );
 }

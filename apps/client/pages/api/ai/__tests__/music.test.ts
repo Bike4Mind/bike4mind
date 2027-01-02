@@ -144,6 +144,9 @@ vi.mock('@bike4mind/database', () => ({
   },
 }));
 // Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findMembershipOrgIds: async () => ['orgSeat'] },
+}));
 vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async () => {
   const root = await import('@bike4mind/database');
   return {

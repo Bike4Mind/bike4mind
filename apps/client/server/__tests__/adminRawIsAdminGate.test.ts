@@ -249,6 +249,10 @@ const OWNER_OR_ADMIN = new Map<string, string>([
   ['publish/fabfile.ts', 'file owner or admin may publish a file; isAdmin forwarded to access checks'],
   ['publish/gate/owner.ts', 'artifact owner or admin skips the passphrase; mints a proof cookie for that artifact'],
   ['publish/reply.ts', 'session owner or admin may reply; isAdmin forwarded to access checks'],
+  [
+    'research/agents/[id]/tasks/index.ts',
+    'research agent owner creates tasks; isAdmin only passed to the static-registry tag check',
+  ],
   ['sessions/[id]/summary.ts', 'session owner summarizes; an admin may summarize any session'],
   ['skills/[id]/index.ts', 'skill owner or admin reads, edits, deletes via canEdit/canDelete helpers'],
   [

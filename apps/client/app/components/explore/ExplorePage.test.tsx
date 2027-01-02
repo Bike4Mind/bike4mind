@@ -8,7 +8,7 @@ import { getThemeConfig } from '@client/app/utils/themes';
 import { useUser } from '@client/app/contexts/UserContext';
 import type { ExploreSearch } from './exploreSearch';
 
-const h = vi.hoisted(() => ({ useExplorePages: vi.fn(), logEvent: vi.fn() }));
+const h = vi.hoisted(() => ({ useExplorePages: vi.fn(), logEvent: vi.fn(), organizations: {} as object }));
 
 vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutate: h.logEvent }) }));
 
@@ -29,6 +29,9 @@ vi.mock('@tanstack/react-router', async () => {
     createLink: (component: unknown) => component,
   };
 });
+vi.mock('@client/app/hooks/useWorkingOrganization', () => ({
+  useWorkingOrganization: () => ({ organizations: [], isLoading: false, isError: false, ...h.organizations }),
+}));
 vi.mock('@client/app/components/BottomScrollObserver', () => ({
   default: ({ onBottomReached }: { onBottomReached: () => void }) => (
     <button type="button" data-testid="bottom-scroll-observer" onClick={onBottomReached} />
@@ -112,6 +115,24 @@ const ranks = () => screen.queryAllByTestId('explore-card-rank').map(badge => ba
 describe('ExplorePage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    h.organizations = {};
+  });
+
+  describe('a Your team link before the teams are known', () => {
+    it('waits on the team tab while they load', () => {
+      h.organizations = { isLoading: true };
+      renderPage({ tab: 'team' });
+      expect(screen.getByTestId('explore-loading')).toBeTruthy();
+      expect(h.useExplorePages).not.toHaveBeenCalled();
+    });
+
+    it('offers a retry when they cannot be loaded', () => {
+      const retry = vi.fn();
+      h.organizations = { isError: true, refetch: retry };
+      renderPage({ tab: 'team' });
+      fireEvent.click(within(screen.getByTestId('explore-error')).getByRole('button'));
+      expect(retry).toHaveBeenCalledOnce();
+    });
   });
 
   describe('states', () => {

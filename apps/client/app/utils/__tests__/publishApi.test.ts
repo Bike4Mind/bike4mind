@@ -408,33 +408,32 @@ describe('artifactBundlePublisher', () => {
     expect(uploadedSlug()).toBe(DERIVED_V2);
   });
 
-  it('publishes an org-tier page (scopeId = org id) for org visibility when in a Team context', async () => {
+  it('publishes an org-tier page (scopeId = org id) in the organization the dialog named', async () => {
     wirePublishPosts();
-    const publish = artifactBundlePublisher({ ...baseInput, orgId: 'org_42' });
+    const publish = artifactBundlePublisher(baseInput);
 
-    await publish('organization');
+    await publish('organization', { mode: 'new', organizationId: 'org_42' });
 
     // Org visibility must land a real org-tier page - a user-tier page with org visibility
     // would 403 for org members (its scopeId is the user id, never the viewer's org id).
     expect(uploadedScope()).toEqual({ tier: 'organization', scopeId: 'org_42' });
   });
 
-  it('keeps public/private on the user tier even when a Team context is available', async () => {
+  it('keeps public/private on the user tier even when an organization is named', async () => {
     wirePublishPosts();
-    const publish = artifactBundlePublisher({ ...baseInput, orgId: 'org_42' });
+    const publish = artifactBundlePublisher(baseInput);
 
-    await publish('public');
+    await publish('public', { mode: 'new', organizationId: 'org_42' });
 
     expect(uploadedScope()).toEqual({ tier: 'user', scopeId: 'u1' });
   });
 
-  it('ignores org visibility without an active org (stays user tier - the option is not offered)', async () => {
+  it('refuses org visibility without an organization, before uploading anything', async () => {
     wirePublishPosts();
     const publish = artifactBundlePublisher(baseInput);
 
-    await publish('organization');
-
-    expect(uploadedScope()).toEqual({ tier: 'user', scopeId: 'u1' });
+    await expect(publish('organization')).rejects.toThrow('Choose an organization');
+    expect(apiPost).not.toHaveBeenCalled();
   });
 
   it('discriminates publish-as-new slugs even within the SAME millisecond (random tail)', async () => {
@@ -547,8 +546,8 @@ describe('replyPublisher / fabFilePublisher - org-tier mapping', () => {
   });
 
   it('replyPublisher maps org visibility to an org-tier page (scopeId = org id)', async () => {
-    const publish = replyPublisher({ sessionId: 's1', messageId: 'm1', orgId: 'org_42' });
-    await publish('organization');
+    const publish = replyPublisher({ sessionId: 's1', messageId: 'm1' });
+    await publish('organization', { mode: 'new', organizationId: 'org_42' });
     const body = postedBodyTo('/api/publish/reply');
     // Org visibility must land a real org-tier page - a user-tier record with org visibility
     // would 403 org members (its scopeId is the user id, never the viewer's org id).
@@ -556,32 +555,30 @@ describe('replyPublisher / fabFilePublisher - org-tier mapping', () => {
   });
 
   it('replyPublisher keeps public on the user tier even in a Team context', async () => {
-    const publish = replyPublisher({ sessionId: 's1', messageId: 'm1', orgId: 'org_42' });
-    await publish('public');
+    const publish = replyPublisher({ sessionId: 's1', messageId: 'm1' });
+    await publish('public', { mode: 'new', organizationId: 'org_42' });
     const body = postedBodyTo('/api/publish/reply');
     expect(body.visibility).toBe('public');
     expect(body.tier).toBeUndefined();
     expect(body.scopeId).toBeUndefined();
   });
 
-  it('replyPublisher ignores org visibility without an active org (option is not offered)', async () => {
+  it('refuses org visibility without an organization rather than publishing a personal page', async () => {
     const publish = replyPublisher({ sessionId: 's1', messageId: 'm1' });
-    await publish('organization');
-    const body = postedBodyTo('/api/publish/reply');
-    expect(body.tier).toBeUndefined();
-    expect(body.scopeId).toBeUndefined();
+    await expect(publish('organization')).rejects.toThrow('Choose an organization');
+    expect(apiPost).not.toHaveBeenCalled();
   });
 
   it('fabFilePublisher maps org visibility to an org-tier page (scopeId = org id)', async () => {
-    const publish = fabFilePublisher({ fabFileId: 'f1', orgId: 'org_42' });
-    await publish('organization');
+    const publish = fabFilePublisher({ fabFileId: 'f1' });
+    await publish('organization', { mode: 'new', organizationId: 'org_42' });
     const body = postedBodyTo('/api/publish/fabfile');
     expect(body).toMatchObject({ visibility: 'organization', tier: 'organization', scopeId: 'org_42' });
   });
 
   it('fabFilePublisher keeps public on the user tier even in a Team context', async () => {
-    const publish = fabFilePublisher({ fabFileId: 'f1', orgId: 'org_42' });
-    await publish('public');
+    const publish = fabFilePublisher({ fabFileId: 'f1' });
+    await publish('public', { mode: 'new', organizationId: 'org_42' });
     const body = postedBodyTo('/api/publish/fabfile');
     expect(body.tier).toBeUndefined();
     expect(body.scopeId).toBeUndefined();

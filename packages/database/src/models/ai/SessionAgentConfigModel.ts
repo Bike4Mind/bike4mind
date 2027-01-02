@@ -25,6 +25,9 @@ const SessionAgentConfigSchema = new Schema<ISessionAgentConfig, ISessionAgentCo
     },
     savedViaApiKey: { type: Boolean, required: false },
     adminRoleWithheld: { type: Boolean, required: false },
+    // No defaults: absent means saved before the accounts were stored, null means personal credits or no organization.
+    payerOrganizationId: { type: String },
+    workingOrganizationId: { type: String },
   },
   {
     timestamps: true,
@@ -97,6 +100,35 @@ export class SessionAgentConfigRepository
       { returnDocument: 'after' }
     );
     return result?.toJSON() ?? null;
+  }
+
+  async pauseProactiveMessaging(id: string): Promise<void> {
+    await this.sessionAgentConfigModel.updateOne(
+      { _id: id },
+      { $set: { 'proactiveMessaging.enabled': false } },
+      { runValidators: true }
+    );
+  }
+
+  async pauseForDepartedOwner(
+    userId: string,
+    organizationId: string,
+    { includeUnstored }: { includeUnstored: boolean }
+  ): Promise<number> {
+    const result = await this.sessionAgentConfigModel.updateMany(
+      {
+        userId,
+        'proactiveMessaging.enabled': true,
+        $or: [
+          { payerOrganizationId: organizationId },
+          { workingOrganizationId: organizationId },
+          ...(includeUnstored ? [{ payerOrganizationId: { $exists: false } }] : []),
+        ],
+      },
+      { $set: { 'proactiveMessaging.enabled': false } },
+      { runValidators: true }
+    );
+    return result.modifiedCount;
   }
 
   async deleteBySessionId(sessionId: string): Promise<void> {

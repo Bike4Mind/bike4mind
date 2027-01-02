@@ -45,10 +45,11 @@ import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { getValidationViolationsMessage } from '@client/app/utils/error';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
-import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
+import { useTeamPublishTarget } from '@client/app/hooks/useTeamPublishTarget';
 import { useOfficialPostLookup, type ResolveOfficialPost } from '@client/app/hooks/useOfficialPostLookup';
 import { officialFeedPath } from '@client/app/utils/officialFeedPath';
 import { useOfficialPublisherOrg, type OfficialPublisherOrg } from '@client/app/hooks/useOfficialPublisherOrg';
+import { TeamOrganizationPicker } from './TeamOrganizationPicker';
 import { PublishAsPicker, type PublishAsChoice } from './PublishAsPicker';
 import { MakeOfficialPost } from './MakeOfficialPost';
 import { ShareActions } from './ShareActions';
@@ -65,6 +66,7 @@ import {
   revokeShareToken,
   updatePublishedVisibility,
   isNotOrgPublisherError,
+  isNotOrganizationMemberError,
   updatePublishedCommentPolicy,
   updatePublishedDiscoverable,
   updatePublishedListedForTeam,
@@ -136,13 +138,6 @@ export interface PublishShareModalProps {
    */
   resolveOfficialPost?: ResolveOfficialPost;
   /**
-   * When set, offers a "Team" (organization) visibility choice, publishing an org-scoped
-   * page visible to org members. Supplied only when the caller is in an org ("Team") account
-   * context - the publish callback maps org visibility to an org-tier page. Omit for personal
-   * scope (only Public/Private are offered).
-   */
-  orgOption?: { label: string; hint: string };
-  /**
    * Set when the content looks abbreviated/non-functional (see `detectElidedContent`). Shown
    * as a warning that must be acknowledged before the publish button enables. A published
    * link is the point of no return - it can reach a teammate or client before anyone
@@ -150,6 +145,7 @@ export interface PublishShareModalProps {
    * rather than a hard block.
    */
   incompleteWarning?: string;
+  /** The content being published, for its organization and that organization's sharing policy. */
   policySource?: { artifactId?: string; sessionId?: string };
 }
 
@@ -173,7 +169,7 @@ const mintedExpiry = (minted: MintedLink) => minted.shareLinks?.find(l => l.id =
 const newestExpiry = (links: ShareLink[] | undefined) => links?.[links.length - 1]?.expiresAt ?? null;
 const accessLabel = (v: string) => (PUBLISH_ACCESS_META[v as PublishAccess]?.label ?? v).toLowerCase();
 
-type VisibilityOption = { value: PublishVisibility; label: string; hint: string };
+type VisibilityOption = { value: PublishVisibility; label: string; hint: string; disabled?: boolean };
 
 const PUBLIC_OPTION: VisibilityOption = {
   value: 'public',
@@ -192,9 +188,14 @@ const TEAM_FALLBACK_OPTION: VisibilityOption = {
   label: 'Team',
   hint: PUBLISH_ACCESS_META.organization.description,
 };
-/** Appended to a caller's Team hint ("Members of Acme"). Must stay in sync with the non-public
+/** Appended to the Team hint ("Members of Acme"). Must stay in sync with the non-public
  *  descriptions in PUBLISH_ACCESS_META. */
 const PRIVATE_LINK_REACH = ', and anyone you send a private link to';
+
+const teamHint = (organizationName = 'the organization you choose') =>
+  `Members of ${organizationName}${PRIVATE_LINK_REACH}`;
+const TEAM_LOAD_FAILED_HINT = 'Could not load your organizations. Close this and try again.';
+const TEAM_NOT_MEMBER_HINT = 'You are not a member of the organization this belongs to.';
 
 /** Client-side mirror of the server's registrable-domain check (server is authoritative). */
 const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
@@ -338,6 +339,27 @@ function parseDomains(text: string): string[] | null {
   return items;
 }
 
+type PublishPolicy = {
+  publicLinkBlockedReason: string | null;
+  contentOrganizationId?: string | null;
+  failed?: boolean;
+};
+
+/** What the content, or an organization a page would be published to, allows. Null when the server has none. */
+async function readPublishPolicy(params: {
+  artifactId?: string;
+  sessionId?: string;
+  organizationId?: string;
+}): Promise<PublishPolicy | null> {
+  try {
+    const { data } = await api.get<PublishPolicy>('/api/publish/policy', { params });
+    return data;
+  } catch (err) {
+    if (isAxiosError(err) && err.response?.status === 404) return null;
+    return { publicLinkBlockedReason: null, failed: true };
+  }
+}
+
 function errorMessage(err: unknown): string {
   const violations = getValidationViolationsMessage(err);
   if (violations) return violations;
@@ -400,7 +422,6 @@ export function PublishShareModal({
   resolveExisting,
   resolvePublished,
   resolveOfficialPost,
-  orgOption,
   incompleteWarning,
   policySource,
 }: PublishShareModalProps) {
@@ -413,8 +434,6 @@ export function PublishShareModal({
   const [exploreAudience, setExploreAudience] = useState<ExploreAudience>('members');
   // A Team page has its own listing. Null until it is chosen or stored: the server's default then applies.
   const [teamChoice, setTeamChoice] = useState<boolean | null>(null);
-  const [pageScopeId, setPageScopeId] = useState<string | null>(null);
-  const teamOrg = useTeamOrg();
   // Set once the owner flips the switch while it is enabled; an untouched stored listing survives a round trip through an ineligible choice.
   const exploreTouched = useRef(false);
   // Null until the record says otherwise: a page published from this dialog belongs to the caller.
@@ -438,26 +457,24 @@ export function PublishShareModal({
   const [result, setResult] = useState<PublishResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [policyError, setPolicyError] = useState<string | null>(null);
-  const [publicLinkBlockedReason, setPublicLinkBlockedReason] = useState<string | null>(null);
+  // Null until the content lookup settles.
+  const [contentPolicy, setContentPolicy] = useState<PublishPolicy | null>(null);
   useEffect(() => {
     if (!open || !policySource) return;
     let active = true;
-    api
-      .get<{ publicLinkBlockedReason: string | null }>('/api/publish/policy', { params: policySource })
-      .then(response => {
-        if (active) setPublicLinkBlockedReason(response.data.publicLinkBlockedReason);
-      })
-      .catch(() => {
-        /* The publish endpoint remains authoritative. */
-      });
+    // The publish endpoint rechecks public links, so a failed lookup leaves them on and only holds back Team.
+    void readPublishPolicy(policySource).then(policy => {
+      if (active) setContentPolicy(policy ?? { publicLinkBlockedReason: null });
+    });
     return () => {
       active = false;
-      setPublicLinkBlockedReason(null);
+      setContentPolicy(null);
     };
   }, [open, policySource]);
+  const contentLinkBlockedReason = contentPolicy?.publicLinkBlockedReason ?? null;
   useEffect(() => {
-    if (publicLinkBlockedReason) setVisibility(current => (current === 'public' ? 'private' : current));
-  }, [publicLinkBlockedReason]);
+    if (contentLinkBlockedReason) setVisibility(current => (current === 'public' ? 'private' : current));
+  }, [contentLinkBlockedReason]);
   // A prior publication of this artifact, resolved asynchronously after the dialog opens.
   // Its presence reveals the "update existing vs publish as new" choice. We keep the
   // prior commentPolicy so an update can RE-ASSERT it exactly rather than collapsing the binary
@@ -471,10 +488,43 @@ export function PublishShareModal({
     listedInExplore?: boolean;
     /** The stored team listing; undefined when the prior publication is not a Team page. */
     teamListed?: boolean;
+    /** The organization the prior publication lives in; undefined for a personal page. */
+    pageOrgId?: string;
     exploreAudience?: ExploreAudience;
     ownerId?: string;
   } | null>(null);
   const [mode, setMode] = useState<PublishMode>('new');
+  const team = useTeamPublishTarget({
+    open,
+    pageOrgId:
+      result?.tier === 'organization' ? result.scopeId : !result && mode === 'update' ? existing?.pageOrgId : undefined,
+    contentOrgId: contentPolicy?.contentOrganizationId,
+    contentPending: !!policySource && !contentPolicy,
+    contentFailed: contentPolicy?.failed,
+  });
+  // A Team page follows its organization's sharing policy as well as the content's.
+  const policyOrgId = result
+    ? result.tier === 'organization'
+      ? result.scopeId
+      : undefined
+    : visibility === 'organization'
+      ? team.organization?.id
+      : undefined;
+  const [teamLinkBlockedReason, setTeamLinkBlockedReason] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || !policyOrgId) return;
+    let active = true;
+    void readPublishPolicy({ organizationId: policyOrgId }).then(policy => {
+      if (active) setTeamLinkBlockedReason(policy?.publicLinkBlockedReason ?? null);
+    });
+    return () => {
+      active = false;
+      setTeamLinkBlockedReason(null);
+    };
+  }, [open, policyOrgId]);
+  // Before publishing, only the content's policy rules out Public: that would make a personal page.
+  const publicLinkBlockedReason = contentLinkBlockedReason ?? (result ? teamLinkBlockedReason : null);
+  const linkBlockedNotice = contentLinkBlockedReason ?? teamLinkBlockedReason;
   // The organization a found page became an official post of. It need not be the selected team.
   const [convertedOrgId, setConvertedOrgId] = useState<string | null>(null);
   // Converting removes the button that opened its dialog, so focus moves to the title, which names the result.
@@ -550,7 +600,6 @@ export function PublishShareModal({
       setDiscoverableOn(false);
       setExploreOn(false);
       setTeamChoice(null);
-      setPageScopeId(null);
       exploreTouched.current = false;
       setPageOwnerId(null);
       setAgentGrant(null);
@@ -641,6 +690,7 @@ export function PublishShareModal({
           listedInExplore: found.listedInExplore,
           teamListed:
             found.tier === 'organization' && found.visibility === 'organization' ? !!found.listedForTeam : undefined,
+          pageOrgId: found.tier === 'organization' ? found.scopeId : undefined,
           exploreAudience: found.exploreAudience,
           ownerId: found.ownerId,
         });
@@ -693,7 +743,6 @@ export function PublishShareModal({
           setDiscoverableOn(state.discoverable);
           setExploreOn(state.listedInExplore);
           setTeamChoice(state.listedForTeam);
-          setPageScopeId(state.scopeId);
           setExploreAudience(state.exploreAudience);
           setPageOwnerId(state.ownerId);
           setAgentGrant(state.agentUpdatePermission);
@@ -759,11 +808,20 @@ export function PublishShareModal({
   const isPublic = visibility === 'public';
   const exploreEligible =
     isPublic && (phase === 'shared' && storedGate !== undefined ? storedGate === null : gateKind === 'none');
-  const isTeamPage = visibility === 'organization' && (result ? result.tier === 'organization' : !!orgOption);
+  const isTeamPage =
+    visibility === 'organization' && (result ? result.tier === 'organization' : team.status !== 'none');
   // What publishing as a Team page stores unless told otherwise (teamListingAfterChange on the server).
   const teamDefault = (mode === 'update' ? existing?.teamListed : undefined) ?? exploreIsOwner;
   const teamOn = teamChoice ?? teamDefault;
-  const teamName = !pageScopeId || pageScopeId === teamOrg?.id ? teamOrg?.name : undefined;
+  const teamName = team.organization?.name;
+  const missingTeam = phase === 'choose' && !publishingAsOrg && visibility === 'organization' && !team.organization;
+  const teamOffered = team.status !== 'none';
+  // The list can turn out empty after Team was picked (they just left); the row is gone, so its choice goes too.
+  useEffect(() => {
+    if (phase === 'choose' && !teamOffered) {
+      setVisibility(current => (current === 'organization' ? 'private' : current));
+    }
+  }, [phase, teamOffered]);
   const storedListed = !!existing?.listedInExplore;
   const storedAudience = existing?.exploreAudience ?? 'members';
   // Layout, not passive: a pending passive effect would run after a quick switch to "publish as new"
@@ -786,31 +844,42 @@ export function PublishShareModal({
     setExploreAudience(next);
   }, []);
 
-  // Visibility choices, ordered by openness. The Team (org) entry appears only when the caller
-  // supplied `orgOption` (an org account context).
+  // Visibility choices, ordered by openness. The Team (org) entry appears for anyone in an organization,
+  // whatever account is selected.
   //
   // In the SHARED phase we can only PATCH the existing record's `visibility` - we cannot migrate
   // its scope tier - so the offered set must be valid for the published record's tier:
-  //   - user-tier page  -> Public/Private only. Offering Team here would PATCH visibility to
-  //     'organization' on a user-scoped record, whose scopeId is the user id, so the serve gate
-  //     would 403 every org member (moving to org scope requires re-publishing, not a PATCH).
+  //   - user-tier page  -> Public/Private only. Moving to a team's scope requires re-publishing, not a
+  //     PATCH.
   //   - org-tier page   -> Public/Team/Private. Private is valid at every tier (SCOPE_POLICY), so
   //     the owner can take a Team page back to owner-only without re-publishing it.
   // In the CHOOSE phase the publish callback maps a Team pick to a real org-tier page, so the
   // full set is safe.
   const visibilityOptions = useMemo<VisibilityOption[]>(() => {
-    const orgEntry: VisibilityOption | null = orgOption
-      ? { value: 'organization', label: orgOption.label, hint: `${orgOption.hint}${PRIVATE_LINK_REACH}` }
-      : null;
+    if (result && result.tier !== 'organization') return [PUBLIC_OPTION, PRIVATE_OPTION];
     if (result) {
-      // A reopened Team page keeps its Team choice even when the dialog was opened outside a team
-      // context (no `orgOption`), so its current visibility is shown rather than leaving only Public.
-      return result.tier === 'organization'
-        ? [PUBLIC_OPTION, orgEntry ?? TEAM_FALLBACK_OPTION, PRIVATE_OPTION]
-        : [PUBLIC_OPTION, PRIVATE_OPTION];
+      // A live Team page keeps its Team choice even for an owner who left, so its visibility is shown.
+      const hint = teamName ? teamHint(teamName) : TEAM_FALLBACK_OPTION.hint;
+      return [PUBLIC_OPTION, { ...TEAM_FALLBACK_OPTION, hint }, PRIVATE_OPTION];
     }
-    return orgEntry ? [PUBLIC_OPTION, orgEntry, PRIVATE_OPTION] : [PUBLIC_OPTION, PRIVATE_OPTION];
-  }, [orgOption, result]);
+    switch (team.status) {
+      case 'none':
+        return [PUBLIC_OPTION, PRIVATE_OPTION];
+      case 'failed':
+      case 'not_member': {
+        const hint = team.status === 'failed' ? TEAM_LOAD_FAILED_HINT : TEAM_NOT_MEMBER_HINT;
+        return [PUBLIC_OPTION, { ...TEAM_FALLBACK_OPTION, hint, disabled: true }, PRIVATE_OPTION];
+      }
+      case 'loading':
+        return [PUBLIC_OPTION, TEAM_FALLBACK_OPTION, PRIVATE_OPTION];
+      case 'ready':
+        return [PUBLIC_OPTION, { ...TEAM_FALLBACK_OPTION, hint: teamHint(teamName) }, PRIVATE_OPTION];
+    }
+  }, [result, team.status, teamName]);
+  // Someone with one organization never picks, so the item lookup must not flash a picker at them.
+  const showTeamPicker =
+    phase === 'choose' &&
+    (team.status === 'loading' ? team.organizations.length !== 1 : team.canPick && visibility === 'organization');
 
   /** The staged gate as API input; 'invalid' blocks submission with a specific message. */
   const buildGateInput = (): PublishAccessGateInput | 'invalid' => {
@@ -976,14 +1045,21 @@ export function PublishShareModal({
   const handleCreate = async () => {
     if (!publish) return;
     if (publishingAsOrg) return publishOfficial(publishingAsOrg);
-    if (visibility === 'public' && publicLinkBlockedReason) return;
+    if (missingTeam || (visibility === 'public' && publicLinkBlockedReason)) return;
+    const teamOrg = visibility === 'organization' ? team.organization : null;
     // Validate the staged gate BEFORE publishing so a typo'd passphrase doesn't
     // leave the page momentarily open-public.
     const stagedGate = isPublic && gateTouched ? buildGateInput() : null;
     if (stagedGate === 'invalid') return;
     setBusy(true);
+    setPolicyError(null);
     try {
-      const r = await publish(visibility, { mode, existingSlug: existing?.slug });
+      const r = await publish(visibility, {
+        mode,
+        existingSlug: existing?.slug,
+        ...(teamOrg ? { organizationId: teamOrg.id } : {}),
+      });
+      if (teamOrg) team.rememberPublished();
       if (stagedGate) {
         await updatePublishedAccessGate(r.publicId, stagedGate).then(
           () => setStoredGate(stagedGate.kind),
@@ -1074,7 +1150,11 @@ export function PublishShareModal({
       setPublishedAsOrg(null);
       setResult(r);
     } catch (err) {
-      const message = errorMessage(err);
+      const leftTeam = teamOrg && isNotOrganizationMemberError(err);
+      const message = leftTeam
+        ? `You are no longer a member of ${teamOrg.name}.${team.canPick ? ' Choose another organization.' : ''}`
+        : errorMessage(err);
+      if (leftTeam) team.reload();
       setPolicyError(message);
       toast.error(message);
     } finally {
@@ -1189,6 +1269,7 @@ export function PublishShareModal({
   const onPick = (next: PublishVisibility) => {
     if (busy) return;
     if (next === 'public' && publicLinkBlockedReason) return;
+    if (visibilityOptions.some(option => option.value === next && option.disabled)) return;
     // Leaving public retires a staged search-listing choice rather than parking it on a
     // hidden control. Re-picking Public starts from off, so listing is always a choice
     // made against the exposure the artifact actually has.
@@ -1472,9 +1553,9 @@ export function PublishShareModal({
         {!isOfficial && (
           <FormControl sx={{ mb: 2 }}>
             <FormLabel>Visibility</FormLabel>
-            {publicLinkBlockedReason && (
+            {linkBlockedNotice && (
               <Alert color="warning" data-testid="publish-sharing-policy-explanation" sx={{ mb: 1 }}>
-                {publicLinkBlockedReason}
+                {linkBlockedNotice}
               </Alert>
             )}
             {policyError && (
@@ -1497,37 +1578,51 @@ export function PublishShareModal({
                     onClick={() => onPick(o.value)}
                     data-testid={`publish-share-visibility-${o.value}`}
                     sx={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 1.25,
                       p: 1,
                       borderRadius: 'sm',
                       border: '1px solid',
                       borderColor: selected ? 'primary.500' : 'divider',
                       bgcolor: selected ? 'primary.softBg' : 'transparent',
-                      cursor: busy ? 'default' : 'pointer',
+                      cursor: busy || o.disabled ? 'default' : 'pointer',
                       transition: 'border-color .15s, background-color .15s',
                     }}
                   >
-                    <Radio value={o.value} disabled={busy || (o.value === 'public' && !!publicLinkBlockedReason)} />
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1 }}>
-                      <AccessIcon
-                        access={getPublishAccess({ visibility: o.value })}
-                        data-testid={`publish-share-visibility-${o.value}-icon`}
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+                      <Radio
+                        value={o.value}
+                        disabled={busy || o.disabled || (o.value === 'public' && !!publicLinkBlockedReason)}
                       />
-                      <Box>
-                        <Typography level="title-sm" sx={{ lineHeight: 1.2 }}>
-                          {o.label}
-                        </Typography>
-                        <Typography
-                          level="body-xs"
-                          textColor="text.tertiary"
-                          data-testid={`publish-share-visibility-${o.value}-hint`}
-                        >
-                          {linkNote ? `${o.hint}. ${linkNote}` : o.hint}
-                        </Typography>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1 }}>
+                        <AccessIcon
+                          access={getPublishAccess({ visibility: o.value })}
+                          data-testid={`publish-share-visibility-${o.value}-icon`}
+                        />
+                        <Box>
+                          <Typography level="title-sm" sx={{ lineHeight: 1.2 }}>
+                            {o.label}
+                          </Typography>
+                          <Typography
+                            level="body-xs"
+                            textColor="text.tertiary"
+                            data-testid={`publish-share-visibility-${o.value}-hint`}
+                          >
+                            {linkNote ? `${o.hint}. ${linkNote}` : o.hint}
+                          </Typography>
+                        </Box>
                       </Box>
                     </Box>
+                    {o.value === 'organization' && showTeamPicker && (
+                      <TeamOrganizationPicker
+                        organizations={team.organizations}
+                        value={team.organization?.id ?? null}
+                        onChange={organizationId => {
+                          setPolicyError(null);
+                          team.pick(organizationId);
+                        }}
+                        loading={team.status === 'loading'}
+                        disabled={busy}
+                      />
+                    )}
                   </Box>
                 );
               })}
@@ -1804,7 +1899,7 @@ export function PublishShareModal({
           <Button
             onClick={() => void handleCreate()}
             loading={busy}
-            disabled={resolving || officialPostPending || (!!incompleteWarning && !incompleteAck)}
+            disabled={resolving || officialPostPending || missingTeam || (!!incompleteWarning && !incompleteAck)}
             startDecorator={publishingAsOrg ? <VerifiedOutlinedIcon /> : <PublicIcon />}
             data-testid="publish-share-create"
           >

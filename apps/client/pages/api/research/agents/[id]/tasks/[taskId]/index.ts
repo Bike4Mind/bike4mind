@@ -4,6 +4,7 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { researchTaskService } from '@bike4mind/services';
 import { researchDataRepository, researchTaskRepository } from '@bike4mind/database';
 import { ResearchTaskType } from '@bike4mind/common';
+import { requestScheduledWorkAccounts } from '@bike4mind/server-utils/organizations/requestScheduledWorkAccounts';
 import { browserFileStorage } from '@bike4mind/server-utils/files/browserFileSigner';
 
 const taskIdParamSchema = z.object({ id: z.string(), taskId: z.string() });
@@ -46,7 +47,8 @@ const handler = baseApi({ auth: true })
           db: {
             researchTasks: researchTaskRepository,
           },
-        }
+        },
+        () => requestScheduledWorkAccounts(req)
       );
 
       return res.json(result);

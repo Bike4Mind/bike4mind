@@ -98,7 +98,6 @@ import { openInNewTab } from '@client/app/utils/externalLinks';
 import ShareIcon from '@mui/icons-material/Share';
 import { useUser } from '@client/app/contexts/UserContext';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
-import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { buildArtifactPublishWiring } from '@client/app/utils/publishApi';
 import { brand } from '@client/app/utils/themes/colors';
 import JSONViewer from './JSONViewer';
@@ -520,7 +519,6 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   const [isPreparingDownload, setIsPreparingDownload] = useState(false);
   // Publish-and-share for the artifact currently in the viewer.
   const shareUser = useUser(s => s.currentUser);
-  const teamOrg = useTeamOrg();
   const { publishAndShare: publishAndShareArtifact, modal: artifactShareModal } = usePublishShare();
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [isDiffPreviewOpen, setIsDiffPreviewOpen] = useState(false);
@@ -1345,14 +1343,12 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     }
     publishAndShareArtifact({
       title,
-      ...(teamOrg ? { orgOption: { label: 'Team', hint: `Members of ${teamOrg.name}` } } : {}),
       ...buildArtifactPublishWiring({
         artifactId,
         type,
         content,
         title,
         userId: String(shareUser.id),
-        orgId: teamOrg?.id,
         reactFiles: item.type === 'react' ? reactPublishFiles(item.reactGroup) : null,
       }),
     });

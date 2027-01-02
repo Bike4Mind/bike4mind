@@ -35,10 +35,12 @@ const h = vi.hoisted(() => ({
   getUserEntitlements: vi.fn(async (_user: unknown) => ['plan:paid']),
   publishPushNotification: vi.fn(async () => undefined),
   orgFindById: vi.fn(),
+  findMembershipOrgIds: vi.fn(),
+  pauseProactiveMessaging: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
-  sessionAgentConfigRepository: { findById: h.configFindById },
+  sessionAgentConfigRepository: { pauseProactiveMessaging: h.pauseProactiveMessaging, findById: h.configFindById },
   sessionRepository: { findById: h.sessionFindById, getAttachedAgents: h.getAttachedAgents },
   agentRepository: { shareable: { findAccessibleById: h.agentFindAccessibleById } },
   questRepository: { getMostRecentChatHistory: h.getMostRecentChatHistory },
@@ -47,7 +49,7 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   imageModerationIncidentRepository: {},
   usageEventRepository: {},
-  organizationRepository: { findById: h.orgFindById },
+  organizationRepository: { findById: h.orgFindById, findMembershipOrgIds: h.findMembershipOrgIds },
   scopedSettingsRepository: {},
   Connection: { find: vi.fn(), deleteOne: vi.fn() },
 }));
@@ -127,6 +129,7 @@ describe('agentProactiveMessage consumer', () => {
     h.sessionFindById.mockResolvedValue(SESSION_EDITOR_HAS_WRITE);
     h.getAttachedAgents.mockResolvedValue(['agent-1']);
     h.userFindById.mockResolvedValue({ id: 'editor', groups: [] });
+    h.findMembershipOrgIds.mockResolvedValue(['org-1', 'org-gone']);
     h.agentFindAccessibleById.mockResolvedValue({ id: 'agent-1' });
     h.getMostRecentChatHistory.mockResolvedValue([]);
     h.getEffectiveLLMApiKeys.mockResolvedValue({});
@@ -310,6 +313,29 @@ describe('agentProactiveMessage consumer', () => {
       expect(h.orgFindById).not.toHaveBeenCalled();
       expect(h.createCompletionMeter.mock.calls[0][3]).toMatchObject({ orgModelPolicy: null });
       expect(h.generateAndSendProactiveMessage).toHaveBeenCalledWith(expect.objectContaining({ orgModelPolicy: null }));
+    });
+
+    it.each([
+      ['the payer stored on the config', { payerOrganizationId: 'org-1' }, 'org-1'],
+      ['personal credits stored on the config over the saved payer', { payerOrganizationId: null }, null],
+    ])('bills %s', async (_label, accounts, expected) => {
+      h.configFindById.mockResolvedValue({ ...CONFIG, ...accounts });
+      h.userFindById.mockResolvedValue({ id: 'editor', groups: [], organizationId: 'org-gone' });
+      h.orgFindById.mockResolvedValue({ id: 'org-1' });
+      await dispatch(makeEvent(payload), {}, logger);
+      expect(h.createCompletionMeter.mock.calls[0][3]).toMatchObject({ organizationId: expected });
+    });
+
+    it.each([
+      ['payer', { payerOrganizationId: 'org-1' }],
+      ['working organization', { payerOrganizationId: null, workingOrganizationId: 'org-1' }],
+    ])('pauses the schedule and bills nobody once its owner left the %s', async (_label, accounts) => {
+      h.configFindById.mockResolvedValue({ ...CONFIG, ...accounts });
+      h.findMembershipOrgIds.mockResolvedValue([]);
+      await dispatch(makeEvent(payload), {}, logger);
+      expect(h.pauseProactiveMessaging).toHaveBeenCalledExactlyOnceWith('config-1');
+      expect(h.createCompletionMeter).not.toHaveBeenCalled();
+      expect(h.generateAndSendProactiveMessage).not.toHaveBeenCalled();
     });
 
     it('treats a missing org document as unrestricted', async () => {

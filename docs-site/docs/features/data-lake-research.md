@@ -99,6 +99,7 @@ A lake runs one research run at a time. **Run now** is disabled while a run is a
 - **Held** means the schedule is waiting for you. The card says "Held: 30 proposals are waiting. Scheduled runs resume when fewer than 25 are waiting." A **Review proposals** link opens the Proposals tab.
 - **Hold scheduled runs at** sets the number. The default is 25, and the largest value is 500. **Run now** is never blocked by it. The card warns you when a run you start will add to a long queue.
 - When the scheduler skips a due run for another reason, the card says why. If another run is in progress, it retries in about 15 minutes. If the lake is not active, for example a draft or archived lake, it waits for its next scheduled time. For the daily run limit, too few credits for the lake owner, or paused spending for the lake owner, it retries in about an hour.
+- Scheduled runs use the account the lake owner had selected when they saved the configuration. If the owner leaves that Team, scheduled runs pause. They never move to the owner's personal balance.
 - When scheduled runs fail, the card shows how many failed in a row and the latest reason.
 
 ## Cost

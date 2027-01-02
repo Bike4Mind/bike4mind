@@ -2,6 +2,7 @@ import { trackExploreListingHandover } from '@bike4mind/server-utils/services/pu
 import { z } from 'zod';
 import { publishedArtifactRepository } from '@bike4mind/database/content';
 import { orgArtifactRoleRepository } from '@bike4mind/database/models/content/OrgArtifactRoleModel';
+import { departedMemberSchedulesDb } from '@bike4mind/server-utils/organizations/departedMemberSchedulesDb';
 import { organizationService } from '@bike4mind/services';
 import { baseApi } from '@server/middlewares/baseApi';
 import { DATA_LAKE_SHARE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
@@ -91,6 +92,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_SHARE_SCOPES }).delete(async
           userApiKeys: userApiKeyRepository,
           publishedArtifacts: publishedArtifactRepository,
           orgArtifactRoles: orgArtifactRoleRepository,
+          ...departedMemberSchedulesDb,
           invites: inviteRepository,
           ...lakeConfigAuditDb,
         },

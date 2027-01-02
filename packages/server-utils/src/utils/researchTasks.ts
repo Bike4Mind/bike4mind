@@ -18,7 +18,7 @@ export type ResearchTaskStarter = { client?: ClientSurface };
 
 /**
  * The account a run was started with: an org id, `null` for the user's own credits, `undefined` for the
- * home org rule. Every follow-up job of the run carries it, so a later selection change moves nothing.
+ * account stored on a scheduled task, else the user's saved payer. Every follow-up job of the run carries it, so a later selection change moves nothing.
  */
 export type ResearchTaskPayer = string | null | undefined;
 
@@ -95,7 +95,7 @@ class ResearchTaskJobs implements IResearchTaskJobs {
   }
 }
 
-/** Jobs billed by the home org rule. Imported by packages outside this repo. */
+/** Jobs that name no account (see ResearchTaskPayer). Imported by packages outside this repo. */
 export const researchTaskJobs = new ResearchTaskJobs();
 
 /** Jobs billed to `billingOrganizationId`: the account the request, or the run queuing them, was started with. */

@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
   removeLiveActivityByQuest: vi.fn(),
   userFindById: vi.fn(),
   orgFindById: vi.fn(),
+  membershipOrgIds: vi.fn(async (): Promise<string[]> => []),
 }));
 
 vi.mock('@workers/utils/eventContext', () => ({
@@ -60,7 +61,7 @@ vi.mock('@bike4mind/database', () => ({
   },
   authSessionRepository: { findLiveSids: h.findLiveSids },
   userRepository: { findById: h.userFindById },
-  organizationRepository: { findById: h.orgFindById },
+  organizationRepository: { findById: h.orgFindById, findMembershipOrgIds: h.membershipOrgIds },
 }));
 
 vi.mock('./sendPush.apns', async importOriginal => ({
@@ -787,19 +788,19 @@ describe('deliverPush', () => {
 describe('loadPushRecipient', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("reads the user's push preferences and the active organization's redaction flag", async () => {
+  it('hides content when any organization the user is in asks for it, whichever account pays', async () => {
     h.userFindById.mockResolvedValue({
-      organizationId: 'org-1',
+      organizationId: null,
       preferences: { pushNotifications: { agent_message: false } },
     });
-    h.orgFindById.mockResolvedValue({ redactPushContent: true });
+    h.membershipOrgIds.mockResolvedValueOnce(['org-1', 'org-2']);
+    h.orgFindById.mockImplementation(async (id: string) => ({ redactPushContent: id === 'org-2' }));
 
     await expect(loadPushRecipient('u1')).resolves.toEqual({
       preferences: { agent_message: false },
       redactContent: true,
       inBusyBlock: false,
     });
-    expect(h.orgFindById).toHaveBeenCalledWith('org-1');
   });
 
   it('does not redact for a user without an organization', async () => {

@@ -66,9 +66,9 @@ vi.mock('@server/services/publish', () => ({
   loadLivePublisher: db.loadLivePublisher,
 }));
 
-const owner: PublishUser = { id: 'u-owner', username: 'owner', isAdmin: false, organizationId: null };
-const viewer: PublishUser = { id: 'u-viewer', username: 'viewer', isAdmin: false, organizationId: null };
-const admin: PublishUser = { id: 'u-admin', username: 'admin', isAdmin: true, organizationId: null };
+const owner: PublishUser = { id: 'u-owner', username: 'owner', isAdmin: false };
+const viewer: PublishUser = { id: 'u-viewer', username: 'viewer', isAdmin: false };
+const admin: PublishUser = { id: 'u-admin', username: 'admin', isAdmin: true };
 
 describe('canAnnotate', () => {
   it('always denies anonymous callers regardless of policy', async () => {
@@ -157,7 +157,7 @@ describe('toPublishUser', () => {
 
   it('narrows an Express user to the PublishUser shape', () => {
     const u = { id: 'u1', username: 'bob', isAdmin: true, organizationId: 'org1' } as unknown as Express.User;
-    expect(toPublishUser(u)).toEqual({ id: 'u1', username: 'bob', isAdmin: true, organizationId: 'org1' });
+    expect(toPublishUser(u)).toEqual({ id: 'u1', username: 'bob', isAdmin: true });
   });
 });
 

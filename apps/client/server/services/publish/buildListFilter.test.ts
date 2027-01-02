@@ -27,17 +27,21 @@ describe('buildListVisibilityFilter', () => {
     expect(f!.$or).toContainEqual({ ownerId: 'u1' });
   });
 
-  it('includes an org clause when the user has an organizationId', () => {
-    const f = buildListVisibilityFilter({ userId: 'u1', isAdmin: false, userOrganizationId: 'org9' });
-    expect(f!.$or).toContainEqual({ visibility: 'organization', tier: 'organization', scopeId: 'org9' });
+  it('includes an org clause for every organization the user belongs to', () => {
+    const f = buildListVisibilityFilter({ userId: 'u1', isAdmin: false, userOrganizationIds: ['org8', 'org9'] });
+    expect(f!.$or).toContainEqual({
+      visibility: 'organization',
+      tier: 'organization',
+      scopeId: { $in: ['org8', 'org9'] },
+    });
   });
 
-  it("lists a user or project page shared with the user's org by its recorded organizationId", () => {
-    const f = buildListVisibilityFilter({ userId: 'u1', isAdmin: false, userOrganizationId: 'org9' });
+  it("lists a user or project page shared with the user's orgs by its recorded organizationId", () => {
+    const f = buildListVisibilityFilter({ userId: 'u1', isAdmin: false, userOrganizationIds: ['org8', 'org9'] });
     expect(f!.$or).toContainEqual({
       visibility: 'organization',
       tier: { $ne: 'organization' },
-      organizationId: 'org9',
+      organizationId: { $in: ['org8', 'org9'] },
     });
   });
 

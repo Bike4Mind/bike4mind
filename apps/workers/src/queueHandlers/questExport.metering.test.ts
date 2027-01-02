@@ -26,6 +26,9 @@ vi.mock('@bike4mind/database', () => ({
   apiKeyRepository: {},
   adminSettingsRepository: {},
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findMembershipOrgIds: async () => ['org-1'] },
+}));
 vi.mock('@bike4mind/database/zero-credit-operational-usage', () => ({
   createBoundedZeroCreditOperationalUsageStore: h.createUsageStore,
 }));

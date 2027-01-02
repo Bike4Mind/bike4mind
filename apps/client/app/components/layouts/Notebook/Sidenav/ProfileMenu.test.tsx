@@ -99,7 +99,7 @@ vi.mock('@client/app/components/Credits/AccountSelector', () => ({
   useAccounts: () => ({
     accounts: accountsState.accounts,
     selectedAccount: accountsState.selectedAccount,
-    setSelectedAccount: vi.fn(),
+    chooseAccount: vi.fn(),
     showAccountType: accountsState.accounts.length > 1,
     refetchOrganizations: accountsState.refetchOrganizations,
   }),

@@ -26,7 +26,7 @@ interface RevokeAccessAdapters extends PurgeOrgMembershipAdapters {
   db: PurgeOrgMembershipAdapters['db'] & {
     organizations: IOrganizationRepository;
     groups: Pick<IGroupRepository, 'findByOrganization'>;
-    users: Pick<IUserRepository, 'removeGroupsFromUser' | 'findById' | 'update'>;
+    users: Pick<IUserRepository, 'removeGroupsFromUser' | 'findById' | 'clearPayerForOrganization'>;
     invites: Pick<IInviteRepository, 'findAllByDocumentId' | 'cancelPendingRecipient'>;
   };
 }
@@ -111,15 +111,8 @@ export const revokeAccess = async (
 
   await adapters.db.organizations.removeMember(organization.id, userId, { block: true });
 
-  // Mirror leave.ts: if the org we just removed them from was the user's currently-selected org,
-  // clear it - otherwise org-scoped access (data-lake AccessContext, team-wide prompts) and billing
-  // keep being inferred from a stale organizationId, the inverse of the join-side invariant set in
-  // acceptOrganization/addMember. We hold only the removed user's id here, so fetch them to compare.
-  // Idempotent under a withTransaction retry (a re-run recomputes the same set-to-null).
+  await adapters.db.users.clearPayerForOrganization(userId, organization.id);
   const removed = await adapters.db.users.findById(userId);
-  if (removed?.organizationId?.toString() === organization.id) {
-    await adapters.db.users.update({ id: userId, organizationId: null });
-  }
 
   // Accepting a named invite lifts the removal, so one sent before it must not stay redeemable.
   const removedEmail = removed?.email?.trim().toLowerCase();

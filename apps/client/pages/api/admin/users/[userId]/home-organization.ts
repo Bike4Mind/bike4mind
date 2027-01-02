@@ -31,10 +31,9 @@ const readAdminTarget = (req: Request): { userId: string; actor: NonNullable<Req
  * GET / DELETE /api/admin/users/[userId]/home-organization - read or clear a user's home org
  * (`user.organizationId`).
  *
- * The home org is what a request that names no account falls back to for billing (an API key, the
- * CLI; see resolveBillingOrgId in server-utils orgAccess.ts) and the org-scoped access context, so
- * clearing it is more than a billing reset. Memberships and roles are untouched. Full admins only,
- * like the membership actions beside it on the profile. The user's own escape is
+ * The home org is the saved payer: what a request that names no account bills (savedPayerOrgId in
+ * server-utils). Clearing it returns the user to "never picked", so the next org they join can pay.
+ * Memberships, roles and team access are untouched. Full admins only, like the membership actions beside it on the profile. The user's own escape is
  * DELETE /api/users/[id]/organization; this is the audited admin equivalent.
  */
 const handler = adminApi({

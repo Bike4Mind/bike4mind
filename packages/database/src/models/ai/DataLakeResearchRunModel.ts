@@ -86,6 +86,8 @@ const DataLakeResearchRunSchema = new Schema<IDataLakeResearchRunDocument>(
     levers: { type: ResearchRunLeversSchema, required: true },
     trigger: { type: String, enum: RESEARCH_RUN_TRIGGERS, required: true },
     startedByUserId: { type: String, default: null },
+    // No default: absent marks a run queued before the payer was stored.
+    payerOrganizationId: { type: String },
     apiKeyId: { type: String, default: null },
     status: { type: String, enum: RESEARCH_RUN_STATUSES, required: true, default: 'queued' },
     startedAt: { type: Date, default: null },

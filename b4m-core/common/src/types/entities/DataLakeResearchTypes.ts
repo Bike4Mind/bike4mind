@@ -2,6 +2,7 @@ import { IBaseRepository } from './BaseTypes';
 import { IMongoDocument } from './common';
 import type { LakeEventPageBefore } from './LakeMembershipChangeEventTypes';
 import { ChatModels } from '../../models';
+import type { ScheduledWorkAccounts } from '../../utils/scheduledWork';
 
 // -- Data Lake Research Runs -------------------------------------------------------------------
 //
@@ -433,7 +434,8 @@ export type ResearchScheduleOutcome =
     }
   | { outcome: 'failed'; at: Date; error: string };
 
-export interface IDataLakeResearchConfig extends ResearchRunLevers {
+/** The accounts belong to the lake's owner, who pays for its scheduled runs, not to whoever saved the config. */
+export interface IDataLakeResearchConfig extends ResearchRunLevers, ScheduledWorkAccounts {
   dataLakeId: string;
   /** What a human calls this config in the list. */
   name: string;
@@ -467,7 +469,10 @@ export interface IDataLakeResearchConfig extends ResearchRunLevers {
 export type IDataLakeResearchConfigDocument = IDataLakeResearchConfig & IMongoDocument;
 
 /** A config as the research config routes return it: the cursor is replaced by its status. */
-export type IDataLakeResearchConfigResponse = Omit<IDataLakeResearchConfigDocument, 'feedCursor'> & {
+export type IDataLakeResearchConfigResponse = Omit<
+  IDataLakeResearchConfigDocument,
+  'feedCursor' | keyof ScheduledWorkAccounts
+> & {
   feedStatus?: ResearchFeedStatus | null;
 };
 
@@ -649,6 +654,8 @@ export interface IDataLakeResearchRun {
   trigger: ResearchRunTrigger;
   /** Who started it. Absent for a scheduled run, which has no human behind it. */
   startedByUserId?: string | null;
+  /** The account the run bills, settled when it started (null = the lake owner's own credits). Absent on older runs. */
+  payerOrganizationId?: string | null;
   /** The API key or connector grant that started it, for its spend meter. Never public. */
   apiKeyId?: string | null;
   status: ResearchRunStatus;
@@ -692,19 +699,20 @@ export type CreateDataLakeResearchConfigInput = Omit<
  * CLEAR, and an update that merely omitted them would `$set` a partial and leave the old value in
  * place - so clearing either field would appear to work and then silently revert.
  */
-export type UpdateDataLakeResearchConfigInput = Partial<Omit<ResearchRunLevers, 'recencyDays' | 'model'>> & {
-  recencyDays?: number | null;
-  model?: string | null;
-  name?: string;
-  trigger?: ResearchRunTrigger;
-  cadence?: ResearchScheduleCadence;
-  reviewBacklogLimit?: number;
-  schedulePaused?: boolean;
-  nextRunAt?: Date | null;
-  scheduleAnchorAt?: Date | null;
-  lastScheduledOutcome?: ResearchScheduleOutcome | null;
-  lastUpdatedByUserId: string;
-};
+export type UpdateDataLakeResearchConfigInput = Partial<Omit<ResearchRunLevers, 'recencyDays' | 'model'>> &
+  ScheduledWorkAccounts & {
+    recencyDays?: number | null;
+    model?: string | null;
+    name?: string;
+    trigger?: ResearchRunTrigger;
+    cadence?: ResearchScheduleCadence;
+    reviewBacklogLimit?: number;
+    schedulePaused?: boolean;
+    nextRunAt?: Date | null;
+    scheduleAnchorAt?: Date | null;
+    lastScheduledOutcome?: ResearchScheduleOutcome | null;
+    lastUpdatedByUserId: string;
+  };
 
 /** What a run's terminal write records. Split from the input so a settle cannot widen into a patch. */
 export interface SettleResearchRunInput {
@@ -757,6 +765,22 @@ export interface IDataLakeResearchConfigRepository extends IBaseRepository<IData
     nextRunAt: Date
   ): Promise<void>;
   deleteConfig(id: string, dataLakeId: string): Promise<boolean>;
+  /** Pause one schedule with nobody behind it, so no editor is recorded. */
+  pauseSchedule(id: string, dataLakeId: string): Promise<void>;
+  /**
+   * Pause the schedules of a lake owner who left an organization, on the lakes they created: those stored with it
+   * as payer or working organization, and those on its own lakes. The organization is written onto schedules that
+   * did not name it, so resuming one later cannot bill the owner's other accounts. Returns the schedules paused.
+   */
+  pauseForDepartedOwner(input: {
+    organizationId: string;
+    /** Every lake the owner created. */
+    lakeIds: string[];
+    /** The ones that belong to the organization. */
+    organizationLakeIds: string[];
+    /** The organization was the owner's saved payer, so it paid for schedules with no stored payer. */
+    includeUnstored: boolean;
+  }): Promise<IDataLakeResearchConfigDocument[]>;
   /** Drop a deleted lake's configs. */
   deleteForLake(dataLakeId: string): Promise<number>;
   /**

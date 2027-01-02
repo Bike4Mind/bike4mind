@@ -1043,6 +1043,8 @@ export async function processQuickAskInDM(
       });
     }
 
+    const { payerOrgId, settingsOrgId } = await getSlackDeps().organizations.resolve(dbUser, workspaceId);
+
     // Use ChatCompletionInvoke to properly trigger AI processing
     // This handles all the quest setup and EventBridge publishing correctly
     const { ChatCompletionInvoke } = await import('@bike4mind/services-core/llm/ChatCompletionInvoke');
@@ -1085,7 +1087,9 @@ export async function processQuickAskInDM(
         enableMementos: false,
         enableArtifacts: false,
         enableAgents: false,
+        organizationId: payerOrgId,
       },
+      workingOrganizationId: settingsOrgId ?? null,
       userId: b4mUserId,
       // A Slack-linked user, not a B4M session or a b4m_live_ key (see ToolContext.authOrigin).
       authOrigin: 'internal',

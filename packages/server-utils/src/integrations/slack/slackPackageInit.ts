@@ -56,6 +56,7 @@ import {
   defineAbilitiesFor as dbDefineAbilitiesFor,
 } from '@bike4mind/database';
 import { slackDevWorkspaceRepository, orgSlackWorkspaceRepository } from '@bike4mind/database/infra';
+import { resolveSlackOrganizations } from './slackOrganizations';
 
 let initialized = false;
 
@@ -110,6 +111,9 @@ export function initializeSlackPackage(): void {
     tokenEncryption: {
       encryptToken,
       decryptToken,
+    },
+    organizations: {
+      resolve: resolveSlackOrganizations,
     },
     sstResources: {
       mcpHandlerFunctionName: (() => {

@@ -16,7 +16,7 @@ const m = vi.hoisted(() => ({
   deductCredits: vi.fn(),
   userFindById: vi.fn(),
   orgFindById: vi.fn(),
-  findMembershipOrgIds: vi.fn(),
+  findMembershipOrgIds: vi.fn(async () => ['o1', 'org1', 'seat']),
   userIncrement: vi.fn(),
   orgIncrement: vi.fn(),
   findBySettingName: vi.fn(),
@@ -68,7 +68,11 @@ vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importO
 }));
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
-  organizationRepository: { findById: m.orgFindById, incrementCredits: m.orgIncrement },
+  organizationRepository: {
+    findById: m.orgFindById,
+    findMembershipOrgIds: m.findMembershipOrgIds,
+    incrementCredits: m.orgIncrement,
+  },
 }));
 vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
   userLimitEventRepository: { record: vi.fn() },
@@ -1058,6 +1062,7 @@ describe('one payer for every step of a web call', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    m.findMembershipOrgIds.mockResolvedValue(['o1', 'org1', 'seat']);
     m.enforceCredits = true;
     m.recordUsageEvent.mockReset().mockResolvedValue(undefined);
     m.findBySettingName.mockResolvedValue(null);
@@ -1128,7 +1133,7 @@ describe('one payer for every step of a web call', () => {
     const store = {
       loadCharter: async () => ({ identity: { ownerUserId: 'u1' }, billingOrganizationId }),
     } as unknown as DeepAgentStore;
-    m.findMembershipOrgIds.mockResolvedValue(['chosen-org']);
+    m.findMembershipOrgIds.mockResolvedValue(['chosen-org', 'seat', 'new-seat']);
     m.orgFindById.mockImplementation(async (id: string) => ({ id, currentCredits: 500, userDetails: [] }));
 
     for (const organizationId of ['seat', 'new-seat']) {

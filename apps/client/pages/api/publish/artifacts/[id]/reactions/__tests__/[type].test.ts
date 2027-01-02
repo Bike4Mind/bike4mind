@@ -30,7 +30,7 @@ vi.mock('@server/middlewares/csrfProtection', () => ({ csrfProtection: () => () 
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
   rateLimit: (options: unknown) => (rateLimitOptions.push(options), () => undefined),
 }));
-vi.mock('@server/services/publish/viewerTeam', () => ({ viewerTeamId: async () => 'team-1' }));
+vi.mock('@server/services/publish/viewerTeam', () => ({ viewerTeamIds: async () => ['team-1'] }));
 vi.mock('@server/services/publish/exploreReactions', () => ({ addExploreReaction, removeExploreReaction }));
 
 import handler from '../[type]';
@@ -70,7 +70,7 @@ describe('/api/publish/artifacts/[id]/reactions/[type]', () => {
       publicId: 'pub1',
       type: 'hot',
       userId: 'u1',
-      teamId: 'team-1',
+      teamIds: ['team-1'],
     });
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toEqual({ reactionCounts: OK.reactionCounts, myReactions: ['hot'] });

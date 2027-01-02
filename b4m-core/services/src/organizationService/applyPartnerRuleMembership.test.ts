@@ -15,7 +15,7 @@ describe('applyPartnerRuleMembership', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     db = {
-      users: { findById: vi.fn(), update: vi.fn() },
+      users: { findById: vi.fn(), fillPayerOnJoin: vi.fn() },
       organizations: {
         findById: vi.fn(),
         addMemberRaisingSeats: vi.fn(),
@@ -33,14 +33,9 @@ describe('applyPartnerRuleMembership', () => {
     { billing: 'non-Stripe', organization: org, addMethod: 'addMemberRaisingSeats' },
     { billing: 'Stripe', organization: stripeOrg, addMethod: 'addMemberIfUnderCeiling' },
   ] as const)('$billing active organization', ({ organization, addMethod }) => {
-    const pointers = [undefined, null, '', 'other-org-id', 'org-id'];
-
-    function expectPointerUpdate(organizationId: string | null | undefined) {
-      if (organizationId) {
-        expect(db.users.update).not.toHaveBeenCalled();
-      } else {
-        expect(db.users.update).toHaveBeenCalledExactlyOnceWith({ id: 'user-id', organizationId: 'org-id' });
-      }
+    // Whether the payer is actually filled is fillPayerOnJoin's decision (UserModel.savedPayer.test.ts).
+    function expectJoinCompleted() {
+      expect(db.users.fillPayerOnJoin).toHaveBeenCalledExactlyOnceWith('user-id', 'org-id');
       expect(db.organizations.ensureUserDetails).toHaveBeenCalledExactlyOnceWith('org-id', {
         id: 'user-id',
         email: 'test@partner.com',
@@ -48,8 +43,8 @@ describe('applyPartnerRuleMembership', () => {
       });
     }
 
-    it.each(pointers)('only initializes an empty pointer on add (current: %s)', async organizationId => {
-      db.users.findById.mockResolvedValue({ ...verifiedUser, organizationId });
+    it('offers the payer to the shared join helper on add', async () => {
+      db.users.findById.mockResolvedValue({ ...verifiedUser });
       db.organizations.findById.mockResolvedValue(cloneDeep(organization));
       db.organizations[addMethod].mockResolvedValue(cloneDeep(organization));
 
@@ -60,22 +55,22 @@ describe('applyPartnerRuleMembership', () => {
         'org-id',
         { userId: 'user-id', permissions: [Permission.read] },
       ]);
-      expectPointerUpdate(organizationId);
+      expectJoinCompleted();
     });
 
-    it.each(pointers)('only repairs an empty pointer for an existing member (current: %s)', async organizationId => {
-      db.users.findById.mockResolvedValue({ ...verifiedUser, organizationId });
+    it('offers the payer again for an existing member', async () => {
+      db.users.findById.mockResolvedValue({ ...verifiedUser });
       db.organizations.findById.mockResolvedValue({ ...cloneDeep(organization), users: [{ userId: 'user-id' }] });
 
       expect(await run()).toEqual({ added: false, reason: 'already-member' });
 
       expect(db.organizations.addMemberRaisingSeats).not.toHaveBeenCalled();
       expect(db.organizations.addMemberIfUnderCeiling).not.toHaveBeenCalled();
-      expectPointerUpdate(organizationId);
+      expectJoinCompleted();
     });
 
-    it.each(pointers)('only repairs an empty pointer after a concurrent add (current: %s)', async organizationId => {
-      db.users.findById.mockResolvedValue({ ...verifiedUser, organizationId });
+    it('offers the payer again after a concurrent add', async () => {
+      db.users.findById.mockResolvedValue({ ...verifiedUser });
       db.organizations.findById
         .mockResolvedValueOnce(cloneDeep(organization))
         .mockResolvedValueOnce({ ...cloneDeep(organization), users: [{ userId: 'user-id' }] });
@@ -84,7 +79,7 @@ describe('applyPartnerRuleMembership', () => {
       expect(await run()).toEqual({ added: false, reason: 'already-member' });
 
       expect(db.organizations[addMethod]).toHaveBeenCalledTimes(1);
-      expectPointerUpdate(organizationId);
+      expectJoinCompleted();
     });
   });
 
@@ -115,7 +110,7 @@ describe('applyPartnerRuleMembership', () => {
       ORGANIZATION_SUBSCRIPTION_MAX_SEATS
     );
     expect(db.organizations.addMemberIfUnderCeiling).not.toHaveBeenCalled();
-    expect(db.users.update).toHaveBeenCalledWith({ id: 'user-id', organizationId: 'org-id' });
+    expect(db.users.fillPayerOnJoin).toHaveBeenCalledWith('user-id', 'org-id');
     // The atomic seat-add touches only users[]; seed the credit side-table so the new member is
     // tracked and subject to maxCreditsPerMember (#1460).
     expect(db.organizations.ensureUserDetails).toHaveBeenCalledWith('org-id', {
@@ -135,7 +130,7 @@ describe('applyPartnerRuleMembership', () => {
     const result = await run();
 
     expect(result).toEqual({ added: true, reason: 'added-seat-raised', previousSeats: 2, newSeats: 4 });
-    expect(db.users.update).toHaveBeenCalledWith({ id: 'user-id', organizationId: 'org-id' });
+    expect(db.users.fillPayerOnJoin).toHaveBeenCalledWith('user-id', 'org-id');
   });
 
   it('reports the seat range from the atomic PRE-IMAGE, not the earlier read (concurrent raise)', async () => {
@@ -178,7 +173,7 @@ describe('applyPartnerRuleMembership', () => {
     });
     // A Stripe org's ceiling is never raised out of band.
     expect(db.organizations.addMemberRaisingSeats).not.toHaveBeenCalled();
-    expect(db.users.update).toHaveBeenCalledWith({ id: 'user-id', organizationId: 'org-id' });
+    expect(db.users.fillPayerOnJoin).toHaveBeenCalledWith('user-id', 'org-id');
     // The atomic add touches only users[]; seed the credit side-table too (#1460).
     expect(db.organizations.ensureUserDetails).toHaveBeenCalledWith('org-id', {
       id: 'user-id',
@@ -198,7 +193,7 @@ describe('applyPartnerRuleMembership', () => {
 
     expect(result).toEqual({ added: false, reason: 'at-capacity', seats: 2 });
     expect(db.organizations.addMemberRaisingSeats).not.toHaveBeenCalled();
-    expect(db.users.update).not.toHaveBeenCalled();
+    expect(db.users.fillPayerOnJoin).not.toHaveBeenCalled();
   });
 
   it('reports already-member when a Stripe-billed add loses the race to a concurrent signup', async () => {
@@ -212,7 +207,7 @@ describe('applyPartnerRuleMembership', () => {
     const result = await run();
 
     expect(result).toEqual({ added: false, reason: 'already-member' });
-    expect(db.users.update).toHaveBeenCalledWith({ id: 'user-id', organizationId: 'org-id' });
+    expect(db.users.fillPayerOnJoin).toHaveBeenCalledWith('user-id', 'org-id');
     // Backfill the credit side-table for the member the concurrent signup added (idempotent, #1460).
     expect(db.organizations.ensureUserDetails).toHaveBeenCalledWith('org-id', {
       id: 'user-id',
@@ -230,7 +225,7 @@ describe('applyPartnerRuleMembership', () => {
     expect(db.organizations.findById).not.toHaveBeenCalled();
     expect(db.organizations.addMemberRaisingSeats).not.toHaveBeenCalled();
     expect(db.organizations.addMemberIfUnderCeiling).not.toHaveBeenCalled();
-    expect(db.users.update).not.toHaveBeenCalled();
+    expect(db.users.fillPayerOnJoin).not.toHaveBeenCalled();
   });
 
   it('does not re-add a user an administrator removed from the org', async () => {
@@ -240,7 +235,7 @@ describe('applyPartnerRuleMembership', () => {
     expect(await run()).toEqual({ added: false, reason: 'removed' });
     expect(db.organizations.addMemberRaisingSeats).not.toHaveBeenCalled();
     expect(db.organizations.addMemberIfUnderCeiling).not.toHaveBeenCalled();
-    expect(db.users.update).not.toHaveBeenCalled();
+    expect(db.users.fillPayerOnJoin).not.toHaveBeenCalled();
   });
 
   it('no-ops when the user is missing', async () => {
@@ -255,7 +250,7 @@ describe('applyPartnerRuleMembership', () => {
 
     expect(await run()).toEqual({ added: false, reason: 'org-missing' });
     expect(db.organizations.addMemberRaisingSeats).not.toHaveBeenCalled();
-    expect(db.users.update).not.toHaveBeenCalled();
+    expect(db.users.fillPayerOnJoin).not.toHaveBeenCalled();
   });
 
   it('is idempotent: an existing member is not duplicated', async () => {
@@ -266,7 +261,6 @@ describe('applyPartnerRuleMembership', () => {
 
     expect(result).toEqual({ added: false, reason: 'already-member' });
     expect(db.organizations.addMemberRaisingSeats).not.toHaveBeenCalled();
-    expect(db.users.update).not.toHaveBeenCalled();
     // Even for an existing member this backfills a missing credit row (idempotent), which is how
     // members added before grant-point seeding get healed on their next signup/verify (#1460).
     expect(db.organizations.ensureUserDetails).toHaveBeenCalledWith('org-id', {
@@ -284,7 +278,7 @@ describe('applyPartnerRuleMembership', () => {
 
     expect(result).toEqual({ added: false, reason: 'already-member' });
     expect(db.organizations.addMemberRaisingSeats).not.toHaveBeenCalled();
-    expect(db.users.update).toHaveBeenCalledWith({ id: 'user-id', organizationId: 'org-id' });
+    expect(db.users.fillPayerOnJoin).toHaveBeenCalledWith('user-id', 'org-id');
     expect(db.organizations.ensureUserDetails).toHaveBeenCalledWith('org-id', {
       id: 'user-id',
       email: 'test@partner.com',
@@ -304,7 +298,7 @@ describe('applyPartnerRuleMembership', () => {
     const result = await run();
 
     expect(result).toEqual({ added: false, reason: 'already-member' });
-    expect(db.users.update).toHaveBeenCalledWith({ id: 'user-id', organizationId: 'org-id' });
+    expect(db.users.fillPayerOnJoin).toHaveBeenCalledWith('user-id', 'org-id');
     // Backfill the credit side-table for the member the concurrent signup added (idempotent, #1460).
     expect(db.organizations.ensureUserDetails).toHaveBeenCalledWith('org-id', {
       id: 'user-id',
@@ -324,7 +318,7 @@ describe('applyPartnerRuleMembership', () => {
     const result = await run();
 
     expect(result).toEqual({ added: false, reason: 'at-capacity', seats: 100 });
-    expect(db.users.update).not.toHaveBeenCalled();
+    expect(db.users.fillPayerOnJoin).not.toHaveBeenCalled();
   });
 
   it('does NOT write an org pointer when the org was hard-deleted between read and atomic add (#P3)', async () => {
@@ -337,6 +331,6 @@ describe('applyPartnerRuleMembership', () => {
 
     expect(result).toEqual({ added: false, reason: 'org-missing' });
     // Never point the user at an org that vanished mid-flight.
-    expect(db.users.update).not.toHaveBeenCalled();
+    expect(db.users.fillPayerOnJoin).not.toHaveBeenCalled();
   });
 });

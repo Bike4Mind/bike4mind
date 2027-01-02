@@ -132,6 +132,7 @@ export class ChatCompletionInvoke {
     client,
     impersonated,
     publicLakeScope,
+    workingOrganizationId,
     contributedToolNames,
   }: {
     body: z.infer<typeof ChatCompletionInvokeParamsSchema>;
@@ -156,6 +157,8 @@ export class ChatCompletionInvoke {
     impersonated?: boolean;
     /** Server-set from the caller's credential and `public_lakes` (see QuestStartBodySchema.publicLakeScope). */
     publicLakeScope?: PublicLakeScope;
+    /** Server-checked membership, never from `body` (see QuestStartBodySchema.workingOrganizationId). */
+    workingOrganizationId?: string | null;
     /** Premium tool map keys, governed by the org tool policy beyond the built-in enum. */
     contributedToolNames: ReadonlySet<string>;
   }) {
@@ -655,6 +658,7 @@ export class ChatCompletionInvoke {
         ...(client ? { client } : {}),
         ...(impersonated ? { impersonated } : {}),
         ...(publicLakeScope ? { publicLakeScope } : {}),
+        ...(workingOrganizationId !== undefined ? { workingOrganizationId } : {}),
         systemPrompt,
         promptMeta: PromptMetaZodSchema.parse(quest.promptMeta),
         sessionId: session.id,

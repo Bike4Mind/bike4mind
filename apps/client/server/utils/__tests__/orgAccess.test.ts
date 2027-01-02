@@ -12,9 +12,11 @@ import type { IUserDocument, OrganizationMemberRole } from '@bike4mind/common';
 
 const mockFindById = vi.fn();
 const mockFindAccessibleById = vi.fn();
+const mockFindMembershipOrgIds = vi.fn();
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: {
     findById: (...a: unknown[]) => mockFindById(...a),
+    findMembershipOrgIds: (...a: unknown[]) => mockFindMembershipOrgIds(...a),
     shareable: { findAccessibleById: (...a: unknown[]) => mockFindAccessibleById(...a) },
   },
 }));
@@ -350,11 +352,10 @@ describe('resolveBillingOrgId', () => {
     expect(mockResolveActiveOrg).not.toHaveBeenCalled();
   });
 
-  it('validates the caller home org through the canonical gate when the request omits one', async () => {
-    mockResolveActiveOrg.mockResolvedValue(ORG);
-    const req = asReq({ id: OWNER, organizationId: ORG });
-    await expect(resolveBillingOrgId(req, undefined)).resolves.toBe(ORG);
-    expect(mockResolveActiveOrg).toHaveBeenCalledWith(req, ORG);
+  it('bills the saved payer of a current member when the request omits one', async () => {
+    mockFindMembershipOrgIds.mockResolvedValue([ORG]);
+    await expect(resolveBillingOrgId(asReq({ id: OWNER, organizationId: ORG }), undefined)).resolves.toBe(ORG);
+    expect(mockFindMembershipOrgIds).toHaveBeenCalledWith(OWNER);
   });
 
   it('validates a client-supplied org through the canonical gate', async () => {
@@ -364,13 +365,10 @@ describe('resolveBillingOrgId', () => {
     expect(mockResolveActiveOrg).toHaveBeenCalledWith(req, OTHER_ORG);
   });
 
-  it('degrades an implicit own-org fallback to personal (null) when the gate rejects a stale pointer', async () => {
-    // A since-revoked member whose organizationId still points at the org did not CHOOSE to bill it,
-    // so a stale pointer must fall back to personal billing rather than 403-lock the whole request.
-    // Security holds: the org is never billed either way.
-    mockResolveActiveOrg.mockRejectedValue(new ForbiddenError('not a member'));
+  it('bills a former member personally (null) when the saved payer is an org they left', async () => {
+    // The caller did not name the org on this request, so it bills them rather than refusing with a 403.
+    mockFindMembershipOrgIds.mockResolvedValue([OTHER_ORG]);
     await expect(resolveBillingOrgId(asReq({ id: STRANGER, organizationId: ORG }), undefined)).resolves.toBeNull();
-    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it('propagates the gate rejection for a CLIENT-SUPPLIED org (the strict trust boundary)', async () => {
@@ -384,7 +382,7 @@ describe('resolveBillingOrgId', () => {
   });
 
   it('rethrows a non-authorization error from the fallback path (transient DB failure -> 5xx)', async () => {
-    mockResolveActiveOrg.mockRejectedValue(new Error('db down'));
+    mockFindMembershipOrgIds.mockRejectedValue(new Error('db down'));
     await expect(resolveBillingOrgId(asReq({ id: OWNER, organizationId: ORG }), undefined)).rejects.toThrow('db down');
   });
 });

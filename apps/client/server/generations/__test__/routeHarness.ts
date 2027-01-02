@@ -11,6 +11,9 @@ import { CreditHolderType, type IGenerationJobDocument } from '@bike4mind/common
 type ImportOriginal = <T>() => Promise<T>;
 type ModuleExports = Record<string, unknown>;
 
+/** Every organization the route tests put a caller in. */
+const memberOrgIds = ['c'.repeat(24), 'd'.repeat(24), 'billing-org'];
+
 export const h = {
   validate: vi.fn(),
   userFindById: vi.fn(),
@@ -101,6 +104,7 @@ export const databaseMock = async (orig: ImportOriginal) => {
     // resolveMediaBillingOrgId makes for an org-billed API key.
     organizationRepository: Object.assign(Object.create(realOrgs), {
       findById: (...a: unknown[]) => h.orgFindById(...a),
+      findMembershipOrgIds: async () => memberOrgIds,
       shareable: { findAccessibleById: (...a: unknown[]) => h.orgFindAccessibleById(...a) },
     }),
     generationJobRepository,
@@ -121,6 +125,7 @@ export const organizationModelMock = async (orig: ImportOriginal) => {
     ...actual,
     organizationRepository: Object.assign(Object.create(realOrgs), {
       findById: (...a: unknown[]) => h.orgFindById(...a),
+      findMembershipOrgIds: async () => memberOrgIds,
       shareable: { findAccessibleById: (...a: unknown[]) => h.orgFindAccessibleById(...a) },
     }),
   };

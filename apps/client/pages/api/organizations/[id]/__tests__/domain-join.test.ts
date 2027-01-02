@@ -29,7 +29,7 @@ const orgs = vi.hoisted(() => ({
   addMemberIfUnderCeiling: vi.fn(),
   ensureUserDetails: vi.fn(),
 }));
-const users = vi.hoisted(() => ({ findById: vi.fn(), update: vi.fn() }));
+const users = vi.hoisted(() => ({ findById: vi.fn(), fillPayerOnJoin: vi.fn() }));
 const partnerRules = vi.hoisted(() => ({ findByDomain: vi.fn() }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -109,7 +109,7 @@ describe('POST /api/organizations/:id/domain-join', () => {
     for (const config of mockRefs.configs) expect(config).toMatchObject({ auth: 'jwtOnly' });
   });
 
-  it('adds the user as a read-only member, points the user at the org and seeds userDetails', async () => {
+  it('adds the user as a read-only member, offers the org as payer and seeds userDetails', async () => {
     const { res, run } = call();
     await run();
 
@@ -123,7 +123,7 @@ describe('POST /api/organizations/:id/domain-join', () => {
       userId: 'u1',
       permissions: ['read'],
     });
-    expect(users.update).toHaveBeenCalledWith({ id: 'u1', organizationId: 'aaaaaaaaaaaaaaaaaaaaaaaa' });
+    expect(users.fillPayerOnJoin).toHaveBeenCalledWith('u1', 'aaaaaaaaaaaaaaaaaaaaaaaa');
     expect(orgs.ensureUserDetails).toHaveBeenCalledWith('aaaaaaaaaaaaaaaaaaaaaaaa', {
       id: 'u1',
       email: 'dee@acme.com',
@@ -157,7 +157,7 @@ describe('POST /api/organizations/:id/domain-join', () => {
     const { res, run } = call();
     await run();
     expect(res._getJSONData().joined).toBe(false);
-    expect(users.update).toHaveBeenCalledWith({ id: 'u1', organizationId: 'aaaaaaaaaaaaaaaaaaaaaaaa' });
+    expect(users.fillPayerOnJoin).toHaveBeenCalledWith('u1', 'aaaaaaaaaaaaaaaaaaaaaaaa');
     expect(orgs.ensureUserDetails).toHaveBeenCalledWith('aaaaaaaaaaaaaaaaaaaaaaaa', {
       id: 'u1',
       email: 'dee@acme.com',
@@ -165,21 +165,21 @@ describe('POST /api/organizations/:id/domain-join', () => {
     });
   });
 
-  it('leaves the org pointer alone for a member whose join already completed', async () => {
+  it('repairs a completed join through the fill that never replaces a payer', async () => {
     users.findById.mockResolvedValue({ ...USER, organizationId: 'aaaaaaaaaaaaaaaaaaaaaaaa' });
     orgs.findById.mockResolvedValue({ ...ORG, users: [...ORG.users, { userId: 'u1', permissions: ['read'] }] });
     const { res, run } = call();
     await run();
     expect(res._getJSONData().joined).toBe(false);
     expect(orgs.addMemberIfUnderCeiling).not.toHaveBeenCalled();
-    expect(users.update).not.toHaveBeenCalled();
+    expect(users.fillPayerOnJoin).toHaveBeenCalledExactlyOnceWith('u1', 'aaaaaaaaaaaaaaaaaaaaaaaa');
   });
 
   it('refuses with 409 when the org has no free seat and never raises the ceiling', async () => {
     orgs.addMemberIfUnderCeiling.mockResolvedValue(null);
     await expect(call().run()).rejects.toThrow(ConflictError);
     await expect(call().run()).rejects.toThrow('Organization is at full capacity');
-    expect(users.update).not.toHaveBeenCalled();
+    expect(users.fillPayerOnJoin).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -5,6 +5,8 @@ import {
   dataLakeResearchConfigRepository,
   dataLakeRepository,
   lakeConfigSnapshotRepository,
+  organizationRepository,
+  userRepository,
 } from '@bike4mind/database';
 import {
   RESEARCH_RUN_TRIGGERS,
@@ -19,6 +21,7 @@ import { assertLakeResearchManage } from '@server/dataLakes/assertLakeResearchMa
 import { assertJudgeModelAllowed } from '@server/dataLakes/research/assertJudgeModelAllowed';
 import { ResearchLeversInput, ResearchScheduleInput } from '@server/dataLakes/researchConfigInput';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 
 /*
@@ -73,6 +76,8 @@ export async function refuseMcpKeyAutoAdmitWidening(
 }
 
 const db = {
+  users: userRepository,
+  organizations: organizationRepository,
   dataLakeResearchConfigs: dataLakeResearchConfigRepository,
   lakeConfigSnapshots: lakeConfigSnapshotRepository,
   ...lakeConfigAuditDb,
@@ -111,6 +116,8 @@ export async function createLakeResearchConfig(
   ctx: AccessContext,
   parseInput: () => z.infer<typeof CreateResearchConfigInput>
 ): Promise<IDataLakeResearchConfigDocument> {
+  // Outside the transaction: resolving it can write an audit entry, which must not repeat on a retry.
+  const payerOrganizationId = (await resolveRequestPayer(req)) ?? null;
   // The manage gate runs inside the transaction so a grant revoke committing mid-request collides
   // on the lake doc and the retry re-reads live grants.
   return withTransaction(async () => {
@@ -122,6 +129,7 @@ export async function createLakeResearchConfig(
     const created = await dataLakeResearchService.createResearchConfig(lake, actor, grants, input, {
       db,
       logger: req.logger,
+      payerOrganizationId,
     });
     // Serializes this write against a concurrent grant revoke - see WRITE-TIME RESIDUAL on `canManageLake`.
     await dataLakeRepository.touchIfStable(lake.id);
@@ -136,6 +144,7 @@ export async function updateLakeResearchConfig(
   ctx: AccessContext,
   parseInput: () => z.infer<typeof UpdateResearchConfigInput>
 ): Promise<IDataLakeResearchConfigDocument> {
+  const payerOrganizationId = (await resolveRequestPayer(req)) ?? null;
   return withTransaction(async () => {
     const { lake, actor, grants } = await assertLakeResearchManage(req, lakeId, ctx);
     const input = parseInput();
@@ -146,7 +155,7 @@ export async function updateLakeResearchConfig(
     // tightened can still be stopped. A mixed body is a full edit.
     const definedKeys = Object.keys(input).filter(key => input[key as keyof typeof input] !== undefined);
     const pauseOnly = definedKeys.length === 1 && input.schedulePaused !== undefined;
-    const adapters = { db, logger: req.logger };
+    const adapters = { db, logger: req.logger, payerOrganizationId };
     const result = pauseOnly
       ? await dataLakeResearchService.setResearchSchedulePaused(
           configId,

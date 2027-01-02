@@ -1,9 +1,18 @@
 import { CreditHolderType, type IUserDocument } from '@bike4mind/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ findAccessibleById: vi.fn(), findById: vi.fn(), audit: vi.fn() }));
+const h = vi.hoisted(() => ({
+  findAccessibleById: vi.fn(),
+  findById: vi.fn(),
+  findMembershipOrgIds: vi.fn(),
+  audit: vi.fn(),
+}));
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
-  organizationRepository: { findById: h.findById, shareable: { findAccessibleById: h.findAccessibleById } },
+  organizationRepository: {
+    findById: h.findById,
+    findMembershipOrgIds: h.findMembershipOrgIds,
+    shareable: { findAccessibleById: h.findAccessibleById },
+  },
 }));
 vi.mock('../utils/orgBillingAudit', async importOriginal => ({
   ...(await importOriginal<typeof import('../utils/orgBillingAudit')>()),
@@ -26,6 +35,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   h.findAccessibleById.mockImplementation(async (_user, id) => ({ id }));
   h.findById.mockImplementation(async id => ({ id }));
+  h.findMembershipOrgIds.mockResolvedValue([HOME]);
 });
 
 describe('resolveRequestPayer', () => {
@@ -36,6 +46,12 @@ describe('resolveRequestPayer', () => {
 
   it('bills a selected org the caller belongs to', async () => {
     await expect(resolveRequestPayer(request(OTHER))).resolves.toBe(OTHER);
+  });
+
+  it.each([false, true])('bills the user once they left the saved payer, platform admin: %s', async isAdmin => {
+    h.findMembershipOrgIds.mockResolvedValue([OTHER]);
+    const req = { ...request(), user: { id: 'u1', organizationId: HOME, isAdmin } as unknown as IUserDocument };
+    await expect(resolveRequestPayer(req)).resolves.toBeUndefined();
   });
 
   it('refuses a selected org the caller does not belong to instead of falling back', async () => {

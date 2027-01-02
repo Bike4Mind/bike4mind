@@ -58,6 +58,10 @@ vi.mock('@bike4mind/services', () => ({
   },
 }));
 
+vi.mock('@bike4mind/server-utils/organizations/requestScheduledWorkAccounts', () => ({
+  requestScheduledWorkAccounts: vi.fn(),
+}));
+
 vi.mock('@bike4mind/database', () => ({
   researchTaskRepository: {},
   researchDataRepository: {},

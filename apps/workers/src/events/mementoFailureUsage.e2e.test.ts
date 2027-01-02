@@ -50,10 +50,15 @@ afterEach(async () => {
   await mongoose.connection.db!.admin().command({ killAllSessions: [] });
 });
 async function seed(organization = false) {
+  const id = new mongoose.Types.ObjectId();
   const orgId = new mongoose.Types.ObjectId();
   if (organization)
-    await Organization.collection.insertOne({ _id: orgId, name: 'Test organization', currentCredits: 0 });
-  const id = new mongoose.Types.ObjectId();
+    await Organization.collection.insertOne({
+      _id: orgId,
+      name: 'Test organization',
+      currentCredits: 0,
+      userId: id.toHexString(),
+    });
   await User.collection.insertOne({
     _id: id,
     username: `recorder-${id}`,
@@ -125,6 +130,16 @@ describe('memento failure receipts on native Mongo transactions', () => {
       expect(await UsageEvent.countDocuments()).toBe(0);
     }
   );
+
+  it('records the usage of a former member as their own', async () => {
+    const { id, orgId } = await seed(true);
+    await Organization.collection.updateOne(
+      { _id: orgId },
+      { $set: { userId: new mongoose.Types.ObjectId().toHexString() } }
+    );
+    expect(await record(id)).toEqual({ status: 'recorded' });
+    expect(await UsageEvent.findOne().lean()).toMatchObject({ ownerId: id, ownerType: CreditHolderType.User });
+  });
 
   it('rejects a deleted organization rather than attributing its member personally', async () => {
     const { id, orgId } = await seed(true);

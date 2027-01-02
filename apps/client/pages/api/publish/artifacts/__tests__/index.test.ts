@@ -59,6 +59,7 @@ vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({
 }));
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   Organization: { find: (...a: unknown[]) => orgFind(...a) },
+  organizationRepository: { findMembershipOrgIds: async () => ['org-1'] },
 }));
 
 vi.mock('@server/services/publish', () => ({

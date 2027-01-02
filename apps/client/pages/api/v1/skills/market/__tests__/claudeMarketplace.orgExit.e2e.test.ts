@@ -5,6 +5,7 @@
  * the DB as apiKeyAuth does. Services run without withTransaction: standalone mongod rejects writes
  * inside a session.
  */
+import { departedMemberSchedulesDb } from '@bike4mind/server-utils/organizations/departedMemberSchedulesDb';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import mongoose from 'mongoose';
@@ -72,6 +73,7 @@ const departureAdapters = {
     dataLakes: dataLakeRepository,
     dataLakeAccessGrants: dataLakeAccessGrantRepository,
     orgArtifactRoles: orgArtifactRoleRepository,
+    ...departedMemberSchedulesDb,
     userApiKeys: userApiKeyRepository,
     publishedArtifacts: publishedArtifactRepository,
     ...lakeConfigAuditDb,

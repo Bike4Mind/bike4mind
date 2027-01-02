@@ -55,9 +55,9 @@ describe('Explore reactions (real database)', () => {
     const viewer = await makeUser();
     await makePage(owner);
 
-    await addExploreReaction({ teamId: null, publicId: 'pub1', userId: viewer, type: 'useful' });
-    const again = await addExploreReaction({ teamId: null, publicId: 'pub1', userId: viewer, type: 'useful' });
-    const second = await addExploreReaction({ teamId: null, publicId: 'pub1', userId: viewer, type: 'hot' });
+    await addExploreReaction({ teamIds: [], publicId: 'pub1', userId: viewer, type: 'useful' });
+    const again = await addExploreReaction({ teamIds: [], publicId: 'pub1', userId: viewer, type: 'useful' });
+    const second = await addExploreReaction({ teamIds: [], publicId: 'pub1', userId: viewer, type: 'hot' });
 
     expect(again).toEqual({ status: 'ok', reactionCounts: { ...ZERO, useful: 1 }, myReactions: ['useful'] });
     expect(second).toEqual({
@@ -74,8 +74,8 @@ describe('Explore reactions (real database)', () => {
     const bo = await makeUser();
     await makePage(owner);
 
-    await addExploreReaction({ teamId: null, publicId: 'pub1', userId: ana, type: 'hot' });
-    const result = await addExploreReaction({ teamId: null, publicId: 'pub1', userId: bo, type: 'hot' });
+    await addExploreReaction({ teamIds: [], publicId: 'pub1', userId: ana, type: 'hot' });
+    const result = await addExploreReaction({ teamIds: [], publicId: 'pub1', userId: bo, type: 'hot' });
 
     expect(result).toMatchObject({ reactionCounts: { hot: 2 }, myReactions: ['hot'] });
   });
@@ -84,7 +84,7 @@ describe('Explore reactions (real database)', () => {
     const owner = await makeUser();
     await makePage(owner);
 
-    expect(await addExploreReaction({ teamId: null, publicId: 'pub1', userId: owner, type: 'hot' })).toEqual({
+    expect(await addExploreReaction({ teamIds: [], publicId: 'pub1', userId: owner, type: 'hot' })).toEqual({
       status: 'own_page',
     });
     expect(await PublishedArtifactReaction.countDocuments()).toBe(0);
@@ -101,7 +101,7 @@ describe('Explore reactions (real database)', () => {
     const viewer = await makeUser();
     await makePage(owner, over);
 
-    expect(await addExploreReaction({ teamId: null, publicId: 'pub1', userId: viewer, type: 'hot' })).toEqual({
+    expect(await addExploreReaction({ teamIds: [], publicId: 'pub1', userId: viewer, type: 'hot' })).toEqual({
       status: 'not_found',
     });
     expect(await PublishedArtifactReaction.countDocuments()).toBe(0);
@@ -112,7 +112,7 @@ describe('Explore reactions (real database)', () => {
     const viewer = await makeUser();
     await makePage(owner);
 
-    expect(await addExploreReaction({ teamId: null, publicId: 'pub1', userId: viewer, type: 'hot' })).toEqual({
+    expect(await addExploreReaction({ teamIds: [], publicId: 'pub1', userId: viewer, type: 'hot' })).toEqual({
       status: 'not_found',
     });
   });
@@ -121,7 +121,7 @@ describe('Explore reactions (real database)', () => {
     const owner = await makeUser();
     const viewer = await makeUser();
     await makePage(owner);
-    await addExploreReaction({ teamId: null, publicId: 'pub1', userId: viewer, type: 'beautiful' });
+    await addExploreReaction({ teamIds: [], publicId: 'pub1', userId: viewer, type: 'beautiful' });
     await PublishedArtifact.updateOne({ publicId: 'pub1' }, { listedInExplore: false });
 
     const removed = await removeExploreReaction({ publicId: 'pub1', userId: viewer, type: 'beautiful' });
@@ -142,7 +142,7 @@ describe('Explore reactions (real database)', () => {
     await makePage(owner);
     const before = (await PublishedArtifact.findOne({ publicId: 'pub1' }).lean())!.updatedAt;
 
-    await addExploreReaction({ teamId: null, publicId: 'pub1', userId: viewer, type: 'hot' });
+    await addExploreReaction({ teamIds: [], publicId: 'pub1', userId: viewer, type: 'hot' });
     await removeExploreReaction({ publicId: 'pub1', userId: viewer, type: 'hot' });
 
     expect((await PublishedArtifact.findOne({ publicId: 'pub1' }).lean())!.updatedAt).toEqual(before);

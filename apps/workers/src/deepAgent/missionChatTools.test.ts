@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
   assertOwnerCanAfford: vi.fn(),
   discardEnrolledMission: vi.fn(),
   recordFeatureUsed: vi.fn(),
+  MissionPayerLostError: class extends Error {},
 }));
 
 vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordFeatureUsed: m.recordFeatureUsed }));
@@ -20,7 +21,10 @@ vi.mock('@bike4mind/server-utils/deepAgent/missions', () => ({
 }));
 vi.mock('@bike4mind/server-utils/deepAgent/store', () => ({ MongoDeepAgentStore: class {} }));
 vi.mock('@bike4mind/server-utils/deepAgent/firstWake', () => ({ runMissionFirstWake: m.runMissionFirstWake }));
-vi.mock('@bike4mind/server-utils/deepAgent/wakeMetering', () => ({ assertOwnerCanFundWake: m.assertOwnerCanAfford }));
+vi.mock('@bike4mind/server-utils/deepAgent/wakeMetering', () => ({
+  assertOwnerCanFundWake: m.assertOwnerCanAfford,
+  MissionPayerLostError: m.MissionPayerLostError,
+}));
 
 import { insufficientCreditsError } from '@bike4mind/common';
 import { createMissionChatTools } from './missionChatTools';
@@ -28,9 +32,10 @@ import { createMissionChatTools } from './missionChatTools';
 const run = (
   user: { id: string; isAdmin?: boolean; tags?: string[] },
   authOrigin = 'session',
-  origin: Parameters<typeof createMissionChatTools>[0] = {}
+  origin: Parameters<typeof createMissionChatTools>[0] = {},
+  payer: string | null = null
 ) =>
-  createMissionChatTools(origin)
+  createMissionChatTools(origin, payer)
     .create_mission.implementation({ userId: user.id, user, authOrigin } as never)
     .toolFn({ agentName: 'Cerebo', goal: 'Draft copy weekly' });
 
@@ -56,6 +61,22 @@ describe('create_mission chat tool', () => {
     expect(reply).toMatch(/out of credits/);
     expect(m.enrollMissionForAgent).not.toHaveBeenCalled();
     expect(m.runMissionFirstWake).not.toHaveBeenCalled();
+  });
+
+  it.each(['org-1', null])('checks and stores the account paying for the chat (%s)', async payer => {
+    await run({ id: 'u1', tags: ['Developer'] }, 'session', {}, payer);
+    expect(m.assertOwnerCanAfford).toHaveBeenCalledWith(expect.anything(), expect.anything(), payer);
+    expect(m.enrollMissionForAgent).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedOwnerUserId: 'u1', billingOrganizationId: payer }),
+      expect.anything()
+    );
+  });
+
+  it('starts nothing when the caller no longer belongs to the organization paying for the chat', async () => {
+    m.assertOwnerCanAfford.mockRejectedValueOnce(new m.MissionPayerLostError());
+    const reply = await run({ id: 'u1', tags: ['Developer'] }, 'session', {}, 'org-left');
+    expect(reply).toMatch(/not a member of the organization/);
+    expect(m.enrollMissionForAgent).not.toHaveBeenCalled();
   });
 
   it('enrolls for a developer, passing whether the caller is an admin', async () => {

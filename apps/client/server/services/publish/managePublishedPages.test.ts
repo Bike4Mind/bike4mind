@@ -54,6 +54,9 @@ vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
   PERSONAL_PUBLICATION_FILTER: { publishedAs: { $ne: 'organization' } },
   PublishedArtifact: { aggregate: mocks.aggregate },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findMembershipOrgIds: async () => [] },
+}));
 vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ Project: { find: mocks.projectFind } }));
 vi.mock('./loadLiveOwner', () => ({
   excludeNonLiveOwners: mocks.excludeNonLiveOwners,
@@ -330,6 +333,16 @@ describe('updatePublishedPage', () => {
     });
     expect(artifact.organizationId).toBe('org_owner');
     expect(artifact.save).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['without organization visibility', { organizationId: 'org_a' }],
+    ['with another visibility', { visibility: 'private' as const, organizationId: 'org_a' }],
+    ['other than the one the page keeps', { visibility: 'organization' as const, organizationId: 'org_b' }],
+  ])('refuses an organizationId %s', async (_label, patch) => {
+    const artifact = makeArtifact({ visibility: 'organization', organizationId: 'org_a' });
+    await expect(run(patch, artifact)).rejects.toMatchObject({ statusCode: 400 });
+    expect(artifact.save).not.toHaveBeenCalled();
   });
 
   it('offers the current org only while the page is organization-visible, and clears it on leaving', async () => {

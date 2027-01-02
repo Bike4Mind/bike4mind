@@ -22,6 +22,9 @@ vi.mock('@bike4mind/database', () => ({
     findById: async () => ({ id: 'owner', tags: [], isAdmin: state.ownerIsAdmin, organizationId: 'home' }),
   },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findMembershipOrgIds: state.findMembershipOrgIds },
+}));
 vi.mock('../billing/meterPlatformCompletion', async () => {
   const { createModelAdmission } = await import('@bike4mind/services/llm/modelAdmission');
   return {
@@ -63,6 +66,7 @@ import {
   missionWakeMeter,
   MissionModelRefusedError,
   MissionPayerLostError,
+  resolveMissionPayer,
 } from './wakeMetering';
 
 vi.mock('@bike4mind/llm-adapters', async importOriginal => ({
@@ -129,9 +133,9 @@ describe('mission payer', () => {
 
   it.each([
     ['org-1', 'org-1'],
-    [undefined, 'home'],
     [null, null],
   ])('checks that payer %s can fund the first wake', async (payer, lookedUp) => {
+    state.findMembershipOrgIds.mockResolvedValue(['org-1', 'home']);
     vi.mocked(isCreditsEnforced).mockResolvedValue(true);
     vi.mocked(completionCeilingUsd).mockReturnValue(0.01);
     state.orgFindById.mockResolvedValue({ id: 'org', currentCredits: 1_000_000 });
@@ -145,6 +149,23 @@ describe('mission payer', () => {
       expect(state.orgFindById).not.toHaveBeenCalled();
     }
     expect(assertOwnerCanAfford).toHaveBeenCalledExactlyOnceWith(owner, payer);
+  });
+
+  it.each([
+    { named: undefined, memberOf: ['home'], payer: 'home' },
+    { named: undefined, memberOf: [], payer: null },
+    { named: 'org-1', memberOf: ['home', 'org-1'], payer: 'org-1' },
+    { named: null, memberOf: ['home'], payer: null },
+  ])('records $payer for a mission naming $named when the owner belongs to $memberOf', async c => {
+    state.findMembershipOrgIds.mockResolvedValue(c.memberOf);
+    const owner = { id: 'owner', organizationId: 'home' } as never;
+    expect(await resolveMissionPayer(owner, c.named)).toBe(c.payer);
+  });
+
+  it('refuses to record an organization the owner does not belong to', async () => {
+    state.findMembershipOrgIds.mockResolvedValue(['home']);
+    const owner = { id: 'owner', isAdmin: true, organizationId: 'home' } as never;
+    await expect(resolveMissionPayer(owner, 'org-1')).rejects.toBeInstanceOf(MissionPayerLostError);
   });
 
   it('refuses enrollment before checking credits if the owner is outside the selected organization', async () => {

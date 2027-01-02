@@ -2,6 +2,7 @@ import { trackExploreListingHandover } from '@bike4mind/server-utils/services/pu
 import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
 import { publishedArtifactRepository } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { orgArtifactRoleRepository } from '@bike4mind/database/models/content/OrgArtifactRoleModel';
+import { departedMemberSchedulesDb } from '@bike4mind/server-utils/organizations/departedMemberSchedulesDb';
 import { z } from 'zod';
 import { getRoster } from '@bike4mind/services/organizationService/getUsers';
 import { addMember } from '@bike4mind/services/organizationService/addMember';
@@ -141,6 +142,7 @@ const handler = baseApi()
             userApiKeys: userApiKeyRepository,
             publishedArtifacts: publishedArtifactRepository,
             orgArtifactRoles: orgArtifactRoleRepository,
+            ...departedMemberSchedulesDb,
             ...lakeConfigAuditDb,
           },
           // See the sibling removal route: a key-driven departure must be attributed to the KEY,

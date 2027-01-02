@@ -6,7 +6,6 @@ import { useLogEvent } from '@client/app/hooks/data/analytics';
 import { useInvalidateExplorePages } from '@client/app/hooks/data/explore';
 import { useCountPublishedSuggestion } from '@client/app/hooks/data/exploreSuggestions';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
-import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { buildArtifactPublishWiring } from '@client/app/utils/publishApi';
 import { useQueryClient } from '@tanstack/react-query';
 import { ExploreReviewDialog } from './ExploreReviewDialog';
@@ -29,7 +28,6 @@ export function ExploreReview({ artifactId, title, surface, onClose }: ExploreRe
   }, [logEvent, surface]);
 
   const userId = useUser(state => state.currentUser?.id);
-  const teamOrg = useTeamOrg();
   const { publishAndShare, modal } = usePublishShare();
   const [moreOptions, setMoreOptions] = useState(false);
 
@@ -59,13 +57,11 @@ export function ExploreReview({ artifactId, title, surface, onClose }: ExploreRe
       content: review.content,
       title: review.title,
       userId: String(userId),
-      orgId: teamOrg?.id,
       reactFiles: review.files,
     });
     setMoreOptions(true);
     publishAndShare({
       title: review.title,
-      ...(teamOrg ? { orgOption: { label: 'Team', hint: `Members of ${teamOrg.name}` } } : {}),
       ...wiring,
       publish: async (visibility, options) => {
         const result = await wiring.publish(visibility, options);

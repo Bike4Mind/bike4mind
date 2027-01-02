@@ -105,7 +105,12 @@ async function seed(organization = false, balance = 0) {
   const orgId = new mongoose.Types.ObjectId();
   const id = new mongoose.Types.ObjectId();
   if (organization)
-    await Organization.collection.insertOne({ _id: orgId, name: 'Test organization', currentCredits: balance });
+    await Organization.collection.insertOne({
+      _id: orgId,
+      name: 'Test organization',
+      currentCredits: balance,
+      userId: id.toHexString(),
+    });
   await User.collection.insertOne({
     _id: id,
     username: `observer-${id}`,

@@ -7,7 +7,7 @@
 
 import { buildSystemPrompt } from '../agent-parser';
 import { SYSTEM_MODEL_DEFAULTS } from '../constants/system-model-defaults';
-import { getSlackDb } from '../di/registry';
+import { getSlackDb, getSlackDeps } from '../di/registry';
 import { SlackClient } from '../SlackClient';
 import { Logger } from '@bike4mind/observability';
 import { B4mCommandContext, B4mCommandResult } from './types';
@@ -101,12 +101,10 @@ export function formatModelName(modelId: string): string {
 }
 
 export async function handleConfigCommand(context: B4mCommandContext): Promise<B4mCommandResult> {
-  const { dbUser, channelId, slackUserId, botToken } = context;
+  const { dbUser, channelId, slackUserId, botToken, installationId } = context;
+  const { settingsOrgId } = await getSlackDeps().organizations.resolve(dbUser, installationId);
 
-  const { modelId, modelSource, temperature, maxTokens } = await resolveChannelModelConfig(
-    channelId,
-    dbUser.organizationId
-  );
+  const { modelId, modelSource, temperature, maxTokens } = await resolveChannelModelConfig(channelId, settingsOrgId);
 
   const logger = new Logger({ metadata: { component: 'ConfigCommand' } });
   const slackClient = new SlackClient(botToken, logger);

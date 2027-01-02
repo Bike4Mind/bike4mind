@@ -20,7 +20,7 @@ import {
   createCompletionMeter,
   isCreditsEnforced,
 } from '../billing/meterPlatformCompletion';
-import { resolveRequestBillingOrgId } from '../billing/resolveRequestBillingOrgId';
+import { savedPayerOrgId } from '../billing/savedPayer';
 import { buildSystemApiKeyTable, DEFAULT_WAKE_MODEL_ID } from './resolveBackend';
 
 // No resume path exists: pauseMission clears the interval and nothing restores it after a top-up.
@@ -65,7 +65,20 @@ export async function assertMissionPayer(
   if (!memberOrgIds.includes(billingOrganizationId)) throw new MissionPayerLostError();
 }
 
-/** Bills each wake LLM call to the mission's stored payer, else to the owner (their org seat when present). */
+/**
+ * The payer to store on a new mission: the account named for it, which the owner must belong to, else the
+ * owner's saved payer as it is now. Null is the owner's personal credits.
+ */
+export async function resolveMissionPayer(
+  owner: Pick<IUserDocument, 'id' | 'organizationId'>,
+  named: string | null | undefined
+): Promise<string | null> {
+  if (named === undefined) return (await savedPayerOrgId(owner)) ?? null;
+  await assertMissionPayer(owner.id, named);
+  return named;
+}
+
+/** Bills each wake LLM call to the mission's stored payer, else to the owner's saved payer. */
 export async function missionWakeMeter(
   store: DeepAgentStore,
   agentId: string,
@@ -107,7 +120,7 @@ export async function missionWakeMeter(
 export async function assertOwnerCanFundWake(
   owner: IUserDocument,
   logger: Logger,
-  payer?: string | null,
+  payer: string | null,
   modelId = DEFAULT_WAKE_MODEL_ID
 ): Promise<void> {
   await assertMissionPayer(owner.id, payer);
@@ -117,8 +130,7 @@ export async function assertOwnerCanFundWake(
   const modelInfo = models.find(m => m.id === modelId);
   if (!modelInfo) return;
   const requiredCredits = usdToCredits(completionCeilingUsd(modelInfo, [], WAKE_MAX_OUTPUT_TOKENS));
-  const payerOrgId = resolveRequestBillingOrgId({ user: owner }, payer);
-  const org = payerOrgId ? await organizationRepository.findById(payerOrgId) : null;
+  const org = payer ? await organizationRepository.findById(payer) : null;
   if (payer && !org) throw new MissionPayerLostError();
   assertOwnerHasCredits(org ?? owner, { requiredCredits });
 }

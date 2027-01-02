@@ -65,6 +65,7 @@ interface AcceptInviteAdapters {
       findById: (id: string) => Promise<IUserDocument | null>;
       findUserIdsByGroupIds: IUserRepository['findUserIdsByGroupIds'];
       update: (data: Partial<IUserDocument>) => Promise<unknown>;
+      fillPayerOnJoin: IUserRepository['fillPayerOnJoin'];
     };
     spaces: Pick<ISpaceRepository, 'findLiveById' | 'addMember'>;
     spaceAudit: Pick<ISpaceAuditRepository, 'record'>;
@@ -425,14 +426,7 @@ const acceptOrganization = async (
     name: user.name,
   });
 
-  // Establish the selected-org display preference on the user document. This is
-  // the field the UI reads for the active-org switcher; lake authorization reads
-  // the membership set via findMembershipOrgIds (#1674), not this pointer. Without
-  // this, the accepting user's `organizationId` stays null and has no org selected
-  // in the UI. Mirrors the InviteType.Group path above and organizationService.addMember,
-  // which set the selected organization as a required side effect of joining.
-  user.organizationId = organizationId;
-  await db.users.update({ id: user.id, organizationId: user.organizationId });
+  await db.users.fillPayerOnJoin(user.id, organizationId);
   return 'accepted';
 };
 

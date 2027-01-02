@@ -81,11 +81,10 @@ export async function applyPartnerRuleMembership(
 
   const alreadyMember = organization.users.some(u => u.userId === userId);
   if (alreadyMember) {
-    // Repair a half-set membership (in the ACL but organizationId never set) without
-    // touching the org. Partial update so no other user field is disturbed. Also seed the
-    // credit side-table: an existing member added before grant-point seeding has no
+    // Repair a half-set membership (in the ACL but the saved payer never filled) without
+    // touching the org. Also seed the credit side-table: an existing member added before grant-point seeding has no
     // `userDetails` row, so this re-run (every signup/verify) backfills it - idempotent.
-    await repairOrgPointer(user, userId, organizationId, db);
+    await db.users.fillPayerOnJoin(userId, organizationId);
     await seedUserDetails(user, organizationId, db);
     return { added: false, reason: 'already-member' };
   }
@@ -104,7 +103,7 @@ export async function applyPartnerRuleMembership(
       const outcome = await inspectAfterNoMatch(organizationId, userId, db);
       if (outcome.state === 'gone') return { added: false, reason: 'org-missing' };
       if (outcome.state === 'member') {
-        await repairOrgPointer(user, userId, organizationId, db);
+        await db.users.fillPayerOnJoin(userId, organizationId);
         await seedUserDetails(user, organizationId, db);
         return { added: false, reason: 'already-member' };
       }
@@ -114,7 +113,7 @@ export async function applyPartnerRuleMembership(
       );
       return { added: false, reason: 'at-capacity', seats: outcome.seats };
     }
-    await repairOrgPointer(user, userId, organizationId, db);
+    await db.users.fillPayerOnJoin(userId, organizationId);
     await seedUserDetails(user, organizationId, db);
     logger?.info(
       `Partner-rule auto-added user ${userId} to Stripe-billed org ${organizationId} under the existing ceiling`
@@ -135,7 +134,7 @@ export async function applyPartnerRuleMembership(
     if (outcome.state === 'member') {
       // A concurrent signup won the race and already added this user - a safe no-op; repair the
       // pointer and seed the credit side-table (idempotent) so a race can't drop the member's row.
-      await repairOrgPointer(user, userId, organizationId, db);
+      await db.users.fillPayerOnJoin(userId, organizationId);
       await seedUserDetails(user, organizationId, db);
       return { added: false, reason: 'already-member' };
     }
@@ -149,7 +148,7 @@ export async function applyPartnerRuleMembership(
     return { added: false, reason: 'at-capacity', seats: outcome.seats };
   }
 
-  await repairOrgPointer(user, userId, organizationId, db);
+  await db.users.fillPayerOnJoin(userId, organizationId);
   await seedUserDetails(user, organizationId, db);
 
   const previousSeats = pre.seats;
@@ -188,18 +187,6 @@ async function seedUserDetails(
     email: user.email ?? user.username,
     name: user.name,
   });
-}
-
-/** Set the user's org pointer if unset - a partial update so no other user field is disturbed. */
-async function repairOrgPointer(
-  user: { organizationId?: string | null },
-  userId: string,
-  organizationId: string,
-  db: ApplyPartnerRuleMembershipAdapters['db']
-): Promise<void> {
-  if (!user.organizationId) {
-    await db.users.update({ id: userId, organizationId } as Partial<IUserDocument>);
-  }
 }
 
 /**

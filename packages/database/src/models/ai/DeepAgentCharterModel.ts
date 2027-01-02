@@ -197,6 +197,19 @@ class DeepAgentCharterRepository extends BaseRepository<IDeepAgentCharter> {
   }
 
   /**
+   * Store a departing owner's payer on their missions that have none, so the next wake stops instead of billing
+   * the owner's next saved payer. Not wake state, so neither `version` nor `updatedAt` moves.
+   */
+  async recordDepartedPayer(ownerUserId: string, organizationId: string): Promise<void> {
+    await this.model.updateMany(
+      { 'identity.ownerUserId': ownerUserId, billingOrganizationId: { $exists: false } },
+      { $set: { billingOrganizationId: organizationId } },
+      // The field is immutable, and without this the write is silently dropped.
+      { overwriteImmutable: true, runValidators: true, timestamps: false }
+    );
+  }
+
+  /**
    * Attach the mission-log session. A sanctioned unversioned write (like the
    * episode reviewer back-pointer): operational metadata, not wake state, and
    * write-once so a racing bridge can't re-point the log.

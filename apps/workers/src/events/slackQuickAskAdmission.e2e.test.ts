@@ -98,6 +98,7 @@ beforeAll(async () => {
   const server = {
     sessionManager: { createSession: unexpected, addMessageToSession },
     chatCompletionDefaults: { defaultChatCompletionOptions: {}, getSharedTokenizer: () => tokenizer },
+    organizations: { resolve: async () => ({ payerOrgId: null, settingsOrgId: null }) },
     eventBus: { LLMEvents: { CompletionStart: { publish: unexpected } } },
   };
   const database = { User, Session, Quest, defineAbilitiesFor };

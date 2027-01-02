@@ -86,6 +86,37 @@ describe('deep agent persistence', () => {
       }
     );
 
+    it('recordDepartedPayer fills only the owner missions that store no payer, and a wake in flight keeps it', async () => {
+      const create = async (agentId: string, ownerUserId: string, stored: object = {}) => {
+        const input = charterInput(agentId);
+        await deepAgentCharterRepository.saveVersioned({
+          ...input,
+          identity: { ...input.identity, ownerUserId },
+          ...stored,
+        });
+      };
+      await create('unstored', 'leaver');
+      await create('personal', 'leaver', { billingOrganizationId: null });
+      await create('other-org', 'leaver', { billingOrganizationId: 'org-2' });
+      await create('someone-else', 'stayer');
+      const before = (await deepAgentCharterRepository.findByAgentId('unstored'))!;
+
+      await deepAgentCharterRepository.recordDepartedPayer('leaver', 'org-left');
+
+      const payerOf = async (agentId: string) =>
+        (await deepAgentCharterRepository.findByAgentId(agentId))?.billingOrganizationId;
+      expect(await payerOf('unstored')).toBe('org-left');
+      expect(await payerOf('personal')).toBeNull();
+      expect(await payerOf('other-org')).toBe('org-2');
+      expect(await payerOf('someone-else')).toBeUndefined();
+      const after = (await deepAgentCharterRepository.findByAgentId('unstored'))!;
+      expect([after.version, after.updatedAt]).toEqual([before.version, before.updatedAt]);
+
+      const wakeWrite = deserializeCharter({ ...serializeCharter(before), version: 1 });
+      await deepAgentCharterRepository.saveVersioned(wakeWrite);
+      expect(await payerOf('unstored')).toBe('org-left');
+    });
+
     it('creates and finds a charter by agentId', async () => {
       await deepAgentCharterRepository.create(charterInput('agent-charter-1'));
       const found = await deepAgentCharterRepository.findByAgentId('agent-charter-1');

@@ -3,6 +3,7 @@ import type {
   ResearchFeedStatus,
   ResearchRunLevers,
 } from '../types/entities/DataLakeResearchTypes';
+import type { ScheduledWorkAccounts } from './scheduledWork';
 import { canonicalItemRules, researchItemRuleKey } from './researchSourceTiers';
 
 export type ResearchFeedFingerprintLevers = Pick<
@@ -75,11 +76,12 @@ export const researchFeedStatus = (
 };
 
 /** A config as the API returns it: the cursor itself stays on the server, its status goes out in its place. */
-export const withResearchFeedStatus = <T extends { feedCursor?: ResearchFeedCursor | null }>(
+export const withResearchFeedStatus = <T extends { feedCursor?: ResearchFeedCursor | null } & ScheduledWorkAccounts>(
   config: T,
   levers: ResearchFeedFingerprintLevers
-): Omit<T, 'feedCursor'> & { feedStatus: ResearchFeedStatus | null } => {
-  const { feedCursor: _cursor, ...rest } = config;
+): Omit<T, 'feedCursor' | keyof ScheduledWorkAccounts> & { feedStatus: ResearchFeedStatus | null } => {
+  // The accounts are the lake owner's, so other managers are not shown them.
+  const { feedCursor: _cursor, payerOrganizationId: _payer, workingOrganizationId: _working, ...rest } = config;
   return { ...rest, feedStatus: researchFeedStatus(config, levers) };
 };
 

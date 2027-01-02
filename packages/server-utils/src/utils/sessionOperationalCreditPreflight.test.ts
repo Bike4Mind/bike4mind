@@ -27,6 +27,9 @@ vi.mock('@bike4mind/database', () => ({
   spendFreezeRepository: { findActiveForSubject: mockFindFreeze },
   userRepository: { findById: mockFindUserById },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: mockFindOrgById, findMembershipOrgIds: async () => ['org-1'] },
+}));
 // The pair semantics of the two toggles are this helper's own contract, covered by
 // b4m-core/services/src/billing/isOperationalBillingEnabled.test.ts; here it is the gate.
 vi.mock('@bike4mind/services', async importOriginal => ({

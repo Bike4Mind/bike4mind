@@ -12,7 +12,6 @@ type RouteUser = {
   id: unknown;
   username?: string;
   isAdmin?: boolean;
-  organizationId?: unknown;
   createdAt?: Date | string | null;
 };
 
@@ -22,7 +21,6 @@ export function toBundlePublisher(user: RouteUser): BundlePublisher & { username
     id: String(user.id),
     username: user.username,
     isAdmin: user.isAdmin,
-    organizationId: user.organizationId ? String(user.organizationId) : null,
     createdAt: user.createdAt,
   };
 }

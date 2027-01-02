@@ -63,6 +63,7 @@ vi.mock('../di/registry', () => ({
     defineAbilitiesFor: (...args: unknown[]) => mockDefineAbilitiesFor(...args),
   }),
   getSlackDeps: () => ({
+    organizations: { resolve: async () => ({ payerOrgId: 'org-payer', settingsOrgId: 'org-workspace' }) },
     sessionManager: {
       createSession: (...args: unknown[]) => mockCreateSession(...args),
       addMessageToSession: (...args: unknown[]) => mockAddMessageToSession(...args),
@@ -583,7 +584,13 @@ describe('GlobalShortcutHandlers', () => {
 
     it('invokes the completion as an internal-origin caller', async () => {
       await processQuickAskInDM('U12345', 'user123', 'q', 'xoxb-token', 'ws123');
-      expect(mockInvoke).toHaveBeenCalledWith(expect.objectContaining({ authOrigin: 'internal' }));
+      expect(mockInvoke).toHaveBeenCalledWith(
+        expect.objectContaining({
+          authOrigin: 'internal',
+          workingOrganizationId: 'org-workspace',
+          body: expect.objectContaining({ organizationId: 'org-payer' }),
+        })
+      );
     });
 
     it('should return error when userId is missing from metadata', async () => {

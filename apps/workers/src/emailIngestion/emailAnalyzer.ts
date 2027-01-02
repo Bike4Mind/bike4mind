@@ -16,6 +16,7 @@ import {
   type EmailAnalysisUsageFact,
 } from '@bike4mind/database';
 import { emailAnalysisService, apiKeyService } from '@bike4mind/services';
+import { savedPayerOrgId } from '@bike4mind/server-utils/billing/savedPayer';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
 import { BadRequestError, NotFoundError, getSettingsByNames } from '@bike4mind/utils';
 import {
@@ -321,10 +322,11 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
 
   const user = await User.findById(email.userId);
   if (!user) throw new NotFoundError('Email owner is unavailable');
+  const payerOrgId = await savedPayerOrgId(user);
   const owner = {
     emailId,
     userId: email.userId,
-    ...(user.organizationId ? { organizationId: String(user.organizationId) } : {}),
+    ...(payerOrgId ? { organizationId: payerOrgId } : {}),
   };
   const enabled = Boolean(await adminSettingsRepository.getSettingsValue('EnableEmailAnalysis'));
   // Skip registering idle attempts while analysis is disabled or already at the limit.

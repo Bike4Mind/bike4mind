@@ -15,6 +15,9 @@ import {
 } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { orgArtifactRoleRepository } from '@bike4mind/database/models/content/OrgArtifactRoleModel';
+import { departedMemberSchedulesDb } from '@bike4mind/server-utils/organizations/departedMemberSchedulesDb';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { userService } from '@bike4mind/services';
 import { commitWithSessionEnd, type SessionEndReason } from '@server/auth/endUserSessions';
 import {
@@ -417,6 +420,9 @@ const handler = baseApi({
                   realtimeConnections: realtimeConnectionRepository,
                   creditTransactions: creditTransactionRepository,
                   orgArtifactRoles: orgArtifactRoleRepository,
+                  dataLakes: dataLakeRepository,
+                  ...departedMemberSchedulesDb,
+                  ...lakeConfigAuditDb,
                 },
                 resolveAdminRoles: resolveRoleAdminPermissions,
                 confirmCreditGrant: changesCredits ? confirmCreditGrant : undefined,

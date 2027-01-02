@@ -222,6 +222,7 @@ export const SELF_VIEW_PASSTHROUGH_FIELDS = {
   signupInvite: true,
   signupClientId: true,
   organizationId: true,
+  hasChosenPayer: true,
   lastActiveAt: true,
   isOnline: true,
   clientUsage: true,

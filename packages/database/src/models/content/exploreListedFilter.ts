@@ -58,17 +58,16 @@ export function explorePublicFilter(): Record<string, unknown> {
 }
 
 /**
- * The Team pages Explore may show to members of one organization. `organizationId` must be the viewer's
- * current organization as stored on their account, never a value from the request: that makes this the
- * same rule checkVisibility opens the page by. An access gate does not matter, since members open the
+ * The Team pages Explore may show to a viewer. `organizationIds` must be the organizations they currently
+ * belong to, never a value from the request: that makes this the same rule checkVisibility opens a page by. An access gate does not matter, since members open the
  * page without it. Pair it with excludeNonLiveOwners, as exploreListedFilter says.
  */
-export function teamListedFilter(organizationId: string): Record<string, unknown> {
+export function teamListedFilter(organizationIds: string[]): Record<string, unknown> {
   return {
     listedForTeam: true,
     tier: 'organization',
     visibility: 'organization',
-    scopeId: organizationId,
+    scopeId: { $in: organizationIds },
     deletedAt: null,
     ...NOT_MODERATED_OUT,
   };

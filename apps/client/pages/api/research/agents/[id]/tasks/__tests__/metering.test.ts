@@ -31,6 +31,9 @@ vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
   assertOwnerCanAfford: m.assertOwnerCanAfford,
 }));
 vi.mock('@bike4mind/server-utils/utils/researchTasks', () => ({ researchTaskJobsStartedFrom: m.startedFrom }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findMembershipOrgIds: async () => [] },
+}));
 vi.mock('@bike4mind/services', () => ({ researchTaskService: { create: m.create, retry: m.retry } }));
 vi.mock('@bike4mind/database', () => ({
   researchTaskRepository: {},
@@ -128,7 +131,7 @@ describe('research task create/retry metering', () => {
     expect(m.retry.mock.calls[0][1].jobs.researchTasks).toBe(jobs);
   });
 
-  it('checks and queues the account selected in the web client, for a run that starts now', async () => {
+  it('checks and queues the account selected in the web client, and stores it with a scheduled run', async () => {
     const personal = { headers: { 'x-billing-account': 'personal' } };
     const body = { title: 'T', description: 'd', type: 'deepResearch', prompt: 'p' };
 
@@ -138,7 +141,8 @@ describe('research task create/retry metering', () => {
     expect(m.startedFrom.mock.calls.map(args => args[1])).toEqual([null, null]);
 
     await call(createHandler, { id: AGENT }, { ...body, executionType: ResearchTaskExecutionType.SCHEDULED }, personal);
-    expect(m.assertOwnerCanAfford.mock.lastCall?.[1]).toBeUndefined();
+    expect(m.assertOwnerCanAfford.mock.lastCall?.[1]).toBeNull();
+    expect(m.create.mock.lastCall?.[0]).toMatchObject({ payerOrganizationId: null });
   });
 
   it('retries a task for a funded caller', async () => {

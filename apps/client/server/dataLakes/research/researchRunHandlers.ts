@@ -16,6 +16,7 @@ import { assertLakeResearchManage } from '@server/dataLakes/assertLakeResearchMa
 import { assertJudgeModelAllowed } from '@server/dataLakes/research/assertJudgeModelAllowed';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { queueResearchRun } from '@bike4mind/server-utils/dataLakes/queueResearchRun';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { admitRequestCompletion } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { assertKeyMonthlySpendWithinCap } from '@bike4mind/services/billing/keyMonthlySpendCap';
 import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
@@ -55,6 +56,8 @@ export async function startLakeResearchRun(
   ctx: AccessContext,
   parseInput: () => { configId: string }
 ): Promise<IDataLakeResearchRunDocument> {
+  // Outside the transaction: resolving it can write an audit entry, which must not repeat on a retry.
+  const payerOrganizationId = (await resolveRequestPayer(req)) ?? null;
   // The manage gate runs inside the transaction so a grant revoke committing mid-request collides
   // on the lake doc and the retry re-reads live grants. Only the run row is written in it: the
   // enqueue below is an external side effect, and the callback re-runs on retry.
@@ -84,7 +87,14 @@ export async function startLakeResearchRun(
     const started = await dataLakeResearchService.startResearchRun(
       configId,
       lake,
-      { trigger: 'on_demand', actor, grants, apiKeyId },
+      {
+        trigger: 'on_demand',
+        actor,
+        grants,
+        apiKeyId,
+        // The lake's owner pays, so only the owner's own request picks the account.
+        ...(actor.userId === lake.createdByUserId && { payerOrganizationId }),
+      },
       {
         db: {
           dataLakeResearchConfigs: dataLakeResearchConfigRepository,

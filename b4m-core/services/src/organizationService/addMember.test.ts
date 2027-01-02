@@ -57,6 +57,7 @@ describe('addMember', () => {
           findById: vi.fn(),
           findByEmail: vi.fn(),
           update: vi.fn(),
+          fillPayerOnJoin: vi.fn().mockResolvedValue(false),
         },
         organizations: {
           findById: vi.fn(),
@@ -343,52 +344,36 @@ describe('addMember', () => {
     });
   });
 
-  it("should set the added user's organizationId and persist the user", async () => {
-    const freshUser = { id: 'user-id', name: 'Test User', email: 'test@example.com', organizationId: null };
-    mockAdapters.db.users.findById.mockResolvedValue(freshUser);
+  it('returns the organization as the payer when the join filled it', async () => {
+    mockAdapters.db.users.findById.mockResolvedValue({ ...mockUser, organizationId: null });
     mockAdapters.db.organizations.findById.mockResolvedValue(cloneDeep(mockOrganization));
+    mockAdapters.db.users.fillPayerOnJoin.mockResolvedValue(true);
 
     const result = await addMember(mockOwnerUser, { userId: 'user-id', organizationId: 'org-id' }, mockAdapters);
 
+    expect(mockAdapters.db.users.fillPayerOnJoin).toHaveBeenCalledExactlyOnceWith('user-id', 'org-id');
     expect(result.user.organizationId).toBe('org-id');
-    expect(mockAdapters.db.users.update).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'user-id', organizationId: 'org-id' })
-    );
   });
 
-  it('should set organizationId even when the user is already a member', async () => {
-    const freshUser = { id: 'user-id', name: 'Test User', email: 'test@example.com', organizationId: null };
-    mockAdapters.db.users.findById.mockResolvedValue(freshUser);
+  it('offers the payer again when the user is already a member', async () => {
+    mockAdapters.db.users.findById.mockResolvedValue({ ...mockUser, organizationId: null });
     mockAdapters.db.organizations.findById.mockResolvedValue({
       ...cloneDeep(mockOrganization),
       users: [{ userId: 'user-id', permissions: [] }],
     });
 
-    const result = await addMember(mockOwnerUser, { userId: 'user-id', organizationId: 'org-id' }, mockAdapters);
+    await addMember(mockOwnerUser, { userId: 'user-id', organizationId: 'org-id' }, mockAdapters);
 
-    expect(result.user.organizationId).toBe('org-id');
-    expect(mockAdapters.db.users.update).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'user-id', organizationId: 'org-id' })
-    );
+    expect(mockAdapters.db.users.fillPayerOnJoin).toHaveBeenCalledExactlyOnceWith('user-id', 'org-id');
   });
 
-  it('should NOT repoint a user who is already working in another organization', async () => {
-    // Being added to a second org is not consent to be moved out of the one you are in: repointing
-    // would switch the target's active-org billing and team prompt context mid-session.
-    const userInAnotherOrg = {
-      id: 'user-id',
-      name: 'Test User',
-      email: 'test@example.com',
-      organizationId: 'their-current-org',
-    };
-    mockAdapters.db.users.findById.mockResolvedValue(userInAnotherOrg);
+  it('returns the payer unchanged when the join did not fill it', async () => {
+    mockAdapters.db.users.findById.mockResolvedValue({ ...mockUser, organizationId: 'other-org' });
     mockAdapters.db.organizations.findById.mockResolvedValue(cloneDeep(mockOrganization));
 
     const result = await addMember(mockOwnerUser, { userId: 'user-id', organizationId: 'org-id' }, mockAdapters);
 
-    // Still added to the roster - only the active-org pointer is left alone.
-    expect(mockAdapters.db.organizations.update).toHaveBeenCalled();
-    expect(result.user.organizationId).toBe('their-current-org');
+    expect(result.user.organizationId).toBe('other-org');
     expect(mockAdapters.db.users.update).not.toHaveBeenCalled();
   });
 

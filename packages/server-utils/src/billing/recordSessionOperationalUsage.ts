@@ -7,6 +7,7 @@ import {
   type UsageEventOperation,
 } from '@bike4mind/common';
 import { recordOperationalUsage } from '@bike4mind/services';
+import { savedPayerOrg } from './savedPayer';
 import {
   adminSettingsRepository,
   creditTransactionRepository,
@@ -71,7 +72,7 @@ export async function recordSessionOperationalUsage(args: RecordSessionOperation
       logger.debug(`[recordSessionOperationalUsage] user ${ownerId} not found; skipping usage record`);
       return;
     }
-    const organization = user.organizationId ? await organizationRepository.findById(user.organizationId) : null;
+    const organization = await savedPayerOrg(user);
     const costUsd = completionInfo?.turnUsage?.length
       ? getTurnsCost(modelInfo, completionInfo.turnUsage)
       : getTextModelCost(

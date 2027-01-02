@@ -8,7 +8,7 @@ import {
   IResearchTaskScrape,
 } from '@bike4mind/common';
 import { z } from 'zod';
-import { IUserDocument } from '@bike4mind/common';
+import { IUserDocument, ResearchTaskExecutionType, type ScheduledWorkAccounts } from '@bike4mind/common';
 
 const updateResearchTaskSchema = z.object({
   id: z.string(),
@@ -34,7 +34,9 @@ interface UpdateResearchTaskAdapters {
 export const update = async (
   user: IUserDocument,
   parameters: UpdateResearchTaskParameters,
-  adapters: UpdateResearchTaskAdapters
+  adapters: UpdateResearchTaskAdapters,
+  /** The editor's current accounts, stored again on a task the scheduler starts. Called for no other task. */
+  resolveAccounts?: () => Promise<Required<ScheduledWorkAccounts>>
 ): Promise<IResearchTask> => {
   const { id, researchAgentId, title, description } = secureParameters(parameters, updateResearchTaskSchema);
 
@@ -53,6 +55,7 @@ export const update = async (
   researchTask.description = description;
   const base: Pick<IResearchTask, 'id' | 'title' | 'description'> = { id: researchTask.id, title, description };
   let changes: Partial<IResearchTask> = base;
+  let unset: 'organizationId'[] | undefined;
 
   if (researchTask.type === ResearchTaskType.SCRAPE) {
     const { urls, canDiscoverLinks } = secureParameters(parameters, researchTaskScrapeUpdateSchema);
@@ -61,7 +64,19 @@ export const update = async (
     changes = { ...base, urls, canDiscoverLinks } satisfies Partial<IResearchTaskScrape>;
   }
 
-  await adapters.db.researchTasks.update(changes);
+  if (researchTask.executionType !== ResearchTaskExecutionType.ON_DEMAND && resolveAccounts) {
+    const { payerOrganizationId, workingOrganizationId } = await resolveAccounts();
+    researchTask.payerOrganizationId = payerOrganizationId;
+    researchTask.organizationId = workingOrganizationId ?? undefined;
+    changes = {
+      ...changes,
+      payerOrganizationId,
+      ...(workingOrganizationId && { organizationId: workingOrganizationId }),
+    };
+    if (!workingOrganizationId) unset = ['organizationId'];
+  }
+
+  await adapters.db.researchTasks.update(changes, unset && { unset });
 
   return researchTask;
 };

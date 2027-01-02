@@ -131,12 +131,11 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
     id: userId,
     username: (req.user as { username?: string }).username,
     isAdmin: req.user.isAdmin,
-    organizationId: req.user.organizationId ? String(req.user.organizationId) : null,
   };
   if (!body.publishedAs) {
     const perm = await checkScopePermission({ user: publishUser, tier, scopeId });
     if (!perm.ok) {
-      return res.status(perm.status).json({ error: perm.error });
+      return res.status(perm.status).json({ error: perm.error, ...(perm.code ? { code: perm.code } : {}) });
     }
   }
   const viz = resolveVisibility(tier, body.visibility);

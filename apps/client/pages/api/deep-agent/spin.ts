@@ -13,6 +13,7 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { createReActRunAct, noopRunAct, runWakeCycle, type WakeDeps } from '@bike4mind/agents';
 import '@bike4mind/server-utils/deepAgent/contributedToolbelts';
 import { enrollDeepAgent } from '@bike4mind/server-utils/deepAgent/enroll';
+import { resolveSelectedBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { MongoDeepAgentStore } from '@bike4mind/server-utils/deepAgent/store';
 import { LlmWakeSteps } from '@bike4mind/server-utils/deepAgent/llmSteps';
 import { createDeepAgentToolMaterializer } from '@bike4mind/server-utils/deepAgent/toolMaterializer';
@@ -26,6 +27,7 @@ import {
   MissionPayerLostError,
   missionWakeMeter,
   pauseMission,
+  resolveMissionPayer,
   userAiAccessDenial,
 } from '@bike4mind/server-utils/deepAgent/wakeMetering';
 import { resolveThinkingVisibilityForUserId } from '@bike4mind/server-utils/utils/thinkingVisibility';
@@ -98,10 +100,12 @@ const handler = baseApi({ auth: 'jwtOnly' })
       } else {
         const denial = await userAiAccessDenial(ownerUserId);
         if (denial) return res.status(403).json({ error: denial });
+        const billingOrganizationId = await resolveMissionPayer(req.user!, await resolveSelectedBillingOrgId(req));
         // Enroll a fresh agent owned by the caller. No-op enqueue - we wake inline.
         const enrolled = await enrollDeepAgent(
           {
             ownerUserId,
+            billingOrganizationId,
             name: input.name ?? 'Spin Test Agent',
             role: input.role ?? 'paper-repro',
             goal: { description: input.goal ?? 'Reproduce a target result and record evidence.' },
@@ -181,8 +185,8 @@ const handler = baseApi({ auth: 'jwtOnly' })
       });
     } catch (error) {
       const message = (error as Error).message;
-      if (error instanceof MissionPayerLostError && input.agentId) {
-        await pauseMission(store, input.agentId, MISSION_PAYER_LOST_BLOCKER, logger);
+      if (error instanceof MissionPayerLostError) {
+        if (input.agentId) await pauseMission(store, input.agentId, MISSION_PAYER_LOST_BLOCKER, logger);
         return res.status(403).json({ error: message });
       }
       if (isInsufficientCredits(error)) return res.status(422).json({ error: message });

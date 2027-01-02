@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { IDataLakeDocument, IDataLakeResearchConfigDocument, ResearchKeysetPage } from '@bike4mind/common';
+import type {
+  IDataLakeDocument,
+  IDataLakeResearchConfigDocument,
+  IUserDocument,
+  ResearchKeysetPage,
+} from '@bike4mind/common';
 import {
   RESEARCH_MAX_AUTO_ADMITS_DEFAULT,
   RESEARCH_MAX_AUTO_ADMITS_LIMIT,
@@ -21,6 +26,7 @@ import {
   updateResearchConfig,
   RESEARCH_CONFIGS_PER_LAKE_MAX,
   type ResearchConfigAdapters,
+  type ResearchScheduleSaveAdapters,
 } from './researchConfigs';
 
 const LAKE_ID = 'lake-1';
@@ -60,7 +66,11 @@ const storedConfig = (overrides: Partial<IDataLakeResearchConfigDocument> = {}) 
     ...overrides,
   }) as IDataLakeResearchConfigDocument;
 
-const makeAdapters = (overrides: Partial<ResearchConfigAdapters['db']['dataLakeResearchConfigs']> = {}) => {
+const makeAdapters = (
+  overrides: Partial<ResearchConfigAdapters['db']['dataLakeResearchConfigs']> = {},
+  owner: Partial<IUserDocument> | null = null,
+  memberOrgIds: string[] = []
+) => {
   const repo = {
     createConfig: vi.fn(async (input: unknown) => ({ id: 'new', ...(input as object) })),
     listByLake: vi.fn(async () => [] as IDataLakeResearchConfigDocument[]),
@@ -81,9 +91,12 @@ const makeAdapters = (overrides: Partial<ResearchConfigAdapters['db']['dataLakeR
         dataLakeResearchConfigs: repo,
         lakeConfigChangeEvents: { record },
         lakeConfigSnapshots: { record: snapshotRecord },
+        users: { findById: vi.fn(async () => owner) },
+        organizations: { findMembershipOrgIds: vi.fn(async () => memberOrgIds) },
       },
+      payerOrganizationId: null,
       now: () => NOW,
-    } as unknown as ResearchConfigAdapters,
+    } as unknown as ResearchScheduleSaveAdapters,
     repo,
     record,
   };

@@ -61,7 +61,7 @@ import { getFilesStorage, getGeneratedImageStorage } from '../utils/storage/inde
 import { signingKey } from '../security/signingKeys';
 import type { ToolMaterializer } from '@bike4mind/agents';
 import { buildSystemApiKeyTable } from './resolveBackend';
-import { resolveRequestBillingOrgId } from '../billing/resolveRequestBillingOrgId';
+import { savedPayerOrgId } from '../billing/savedPayer';
 import { imageModerationIncidents } from '../moderation/imageModerationIncidents';
 import { assertMissionPayer, MissionPayerLostError } from './wakeMetering';
 import { isCreditsEnforced, reserveCompletionCredits, settleCompletion } from '../billing/meterPlatformCompletion';
@@ -249,8 +249,9 @@ export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterialize
     // gate on keys the tools never use. Fail-closed: a deep agent runs headless, with nobody to
     // add a missing key mid-wake. Never rejects, so it is safe in this Promise.all.
     // The same payer as missionWakeMeter, so that org's tool policy governs the toolbelt. Null, not undefined, for
-    // personal credits: the media charges below read undefined as the owner's home org.
-    const billingOrgId = resolveRequestBillingOrgId({ user: owner }, billingOrganizationId) ?? null;
+    // personal credits: the media charges below read undefined as the owner's saved payer.
+    const billingOrgId =
+      billingOrganizationId === undefined ? ((await savedPayerOrgId(owner)) ?? null) : billingOrganizationId;
     const [models, toolAvailability, billingOrg] = await Promise.all([
       getAvailableModels(apiKeyTable as ApiKeyTable),
       resolveToolAvailability(

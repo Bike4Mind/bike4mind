@@ -2,6 +2,7 @@ import { userRepository } from '@bike4mind/database';
 import type { Logger } from '@bike4mind/observability';
 import type { ServerToolExecutor } from '@bike4mind/services';
 import { DecisionToolRequestSchema } from '@bike4mind/services/llm';
+import { savedPayerOrgId } from '../billing/savedPayer';
 import { describeDecisionFailure } from './decisionErrors';
 import { runDecisionTool } from './runDecisionTool';
 
@@ -25,7 +26,7 @@ export const buildDecideExecutor =
         logger,
         source: 'cli',
         authOrigin: 'session',
-        organizationId: user.organizationId?.toString(),
+        organizationId: await savedPayerOrgId(user),
         request: DecisionToolRequestSchema.parse(request.input),
       });
       return JSON.stringify({ id: result.id, model: result.model, answers: result.answers });

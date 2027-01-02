@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { BILLING_ORGANIZATION_MISMATCH_ERROR_CODE } from '../apiErrorCodes';
 
+/** Who pays for a request that names no account; the server side is savedPayerOrgId (packages/server-utils). */
+export const UNNAMED_ACCOUNT_PAYER =
+  'the account you last selected in the web app. Until you select one, that is the organization that already ' +
+  'covers you, if any, otherwise your personal credits';
+
 /**
  * The client-chosen billing organization on the v1 media request bodies (image generations and edits,
  * video and music generations). Blank is a 422 rather than an omission: billing must never fall
@@ -14,8 +19,9 @@ export const BillingOrganizationIdSchema = z
   .nullable()
   .optional()
   .describe(
-    'The organization to bill: one you belong to, or null for your personal credits. Omitted bills your ' +
-      'home organization, or your personal credits if you have none. An organization-billed API key always ' +
+    'The organization to bill: one you belong to, or null for your personal credits. Omitted bills ' +
+      `${UNNAMED_ACCOUNT_PAYER}. For a payer that never changes, set this or use an organization-billed key. ` +
+      'An organization-billed API key always ' +
       "bills its own organization: omit this or set it to the key's organization; any other value, null " +
       `included, is rejected with a 403 (\`errorCode: ${BILLING_ORGANIZATION_MISMATCH_ERROR_CODE}\`).`
   );

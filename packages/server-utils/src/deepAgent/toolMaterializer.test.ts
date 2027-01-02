@@ -17,6 +17,7 @@ const buildSharedToolsSpy = vi.hoisted(() => vi.fn());
 const settingRows = vi.hoisted(() => vi.fn(async (): Promise<unknown[]> => []));
 const resolveFollowedLakeIds = vi.hoisted(() => vi.fn());
 const getUserEntitlements = vi.hoisted(() => vi.fn(async (_user: unknown) => ['plan:paid']));
+const savedPayerMemberships = vi.hoisted(() => vi.fn(async (_userId: string) => ['org-1', 'home']));
 vi.mock('../entitlements/index', () => ({ getUserEntitlements }));
 
 vi.mock('sst', () => ({
@@ -76,6 +77,9 @@ vi.mock('@bike4mind/database', () => ({
   lakeMembershipChangeEventRepository: {},
   scopedSettingsRepository: {},
   lakeFollowRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findMembershipOrgIds: savedPayerMemberships },
 }));
 vi.mock('@bike4mind/llm-adapters', async importOriginal => {
   const actual = (await importOriginal()) as Record<string, unknown>;
@@ -252,6 +256,23 @@ describe('createDeepAgentToolMaterializer', () => {
     } finally {
       vi.mocked(userRepository.findById).mockResolvedValue({ _id: 'owner-1', id: 'owner-1' } as never);
     }
+  });
+
+  it('charges the owner, not the saved organization, once the owner has left it', async () => {
+    savedPayerMemberships.mockResolvedValueOnce([]);
+    vi.mocked(organizationRepository.findById).mockClear();
+    vi.mocked(userRepository.findById).mockResolvedValueOnce({ id: 'owner-1', organizationId: 'org-1' } as never);
+    billing.reserve.mockClear();
+    billing.estimate.mockReturnValue(0.04);
+    await materialize()(['edit_image'], 'owner-1');
+    expect(organizationRepository.findById).not.toHaveBeenCalled();
+    const callbacks = buildSharedToolsSpy.mock.calls.at(-1)?.[1] as {
+      onToolFinish: (name: string, data: unknown) => Promise<void>;
+    };
+    await callbacks.onToolFinish('edit_image', { model: 'image-model' });
+    expect(billing.reserve).toHaveBeenCalledExactlyOnceWith(expect.anything(), 0.04, 'mission media', {
+      organizationId: null,
+    });
   });
 
   it('resolves availability for the OWNER, fail-closed', async () => {

@@ -180,7 +180,7 @@
   "packages/database/src/models/auth/SignupProtectionModel.ts": { "b4m/require-update-validators": { "count": 9 } },
   "packages/database/src/models/auth/SubscriberModel.ts": { "b4m/require-update-validators": { "count": 2 } },
   "packages/database/src/models/auth/TrustedDeviceModel.ts": { "b4m/require-update-validators": { "count": 2 } },
-  "packages/database/src/models/auth/UserModel.ts": { "b4m/require-update-validators": { "count": 48 } },
+  "packages/database/src/models/auth/UserModel.ts": { "b4m/require-update-validators": { "count": 47 } },
   "packages/database/src/models/auth/UserUsagePatternSignalsModel.ts": { "b4m/require-update-validators": { "count": 2 } },
   "packages/database/src/models/auth/WsConnectTicketModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/auth/oauthClientAdmin.ts": { "b4m/require-update-validators": { "count": 2 } },
@@ -2657,7 +2657,7 @@
   },
   "apps/client/pages/api/research/agents/[id]/tasks/index.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 2
+      "count": 1
     }
   },
   "apps/client/pages/api/research/agents/index.ts": {
@@ -3995,7 +3995,7 @@
   },
   "b4m-core/services/src/organizationService/leave.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 2
+      "count": 1
     }
   },
   "b4m-core/services/src/organizationService/revokeAccess.test.ts": {
@@ -4140,7 +4140,7 @@
   },
   "b4m-core/services/src/sharingService/accept.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 28
+      "count": 27
     }
   },
   "b4m-core/services/src/sharingService/authorizeByInviteType.test.ts": {

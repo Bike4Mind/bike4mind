@@ -12,18 +12,23 @@ import {
   lakeConfigUndoClaimRepository,
   lakeMembershipChangeEventRepository,
   lakeMembershipRemovalRepository,
+  organizationRepository,
   scopedSettingsRepository,
+  userRepository,
 } from '@bike4mind/database';
 import type { AccessContext, LakeConfigUndoResult } from '@bike4mind/common';
 import type { Request } from 'express';
 import { assertLakeResearchManage } from '@server/dataLakes/assertLakeResearchManage';
 import { assertJudgeModelAllowed } from '@server/dataLakes/research/assertJudgeModelAllowed';
 import { refuseMcpKeyAutoAdmitWidening } from '@server/dataLakes/research/researchConfigHandlers';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { lakeMembershipAuditDb } from '@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb';
 import { storageOwnerTransferDb } from '@bike4mind/server-utils/files/storageOwnerTransferDb';
 
 const researchDb = {
+  users: userRepository,
+  organizations: organizationRepository,
   dataLakeResearchConfigs: dataLakeResearchConfigRepository,
   lakeConfigSnapshots: lakeConfigSnapshotRepository,
   ...lakeConfigAuditDb,
@@ -61,10 +66,12 @@ export async function undoLakeConfigChangeHandler(
   eventId: string,
   ctx: AccessContext
 ): Promise<LakeConfigUndoResult> {
+  // Outside the transaction, as in the config handlers.
+  const payerOrganizationId = (await resolveRequestPayer(req)) ?? null;
   return withTransaction(async () => {
     const { lake, actor, grants } = await assertLakeResearchManage(req, lakeId, ctx);
     const logger = req.logger;
-    const research = (audit: dataLakeService.UndoAudit) => ({ db: researchDb, logger, audit });
+    const research = (audit: dataLakeService.UndoAudit) => ({ db: researchDb, logger, audit, payerOrganizationId });
     const proposals = (audit: dataLakeService.UndoAudit) => ({ db: proposalDb, logger, audit });
     const membership = { db: membershipDb, logger };
 

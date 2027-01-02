@@ -59,19 +59,21 @@ let answers: { team: Answer; public: Answer };
 const teamPages = (teamId: string | undefined, ...items: ExploreItem[]): ExploreResponse => ({
   items,
   nextSkip: null,
-  teamId,
+  teamIds: teamId ? [teamId] : [],
 });
 const publicPages = (...items: ExploreItem[]): ExploreResponse => ({ items, nextSkip: null });
 const requests = () => h.get.mock.calls.map(([url]) => new URL(url, 'https://app.example.test'));
 const teamRequests = () => requests().filter(url => url.searchParams.get('tab') === 'team');
 
-const joinTeam = (id: string | null, name = 'Acme') =>
-  act(() => {
-    useUser.setState({ currentUser: { id: 'u1', organizationId: id } as never });
-    useSelectedAccount.setState({ selectedAccount: id ? { id, name, personal: false, credits: 0 } : null });
-  });
-
 let client: QueryClient;
+/** Personal stays selected and nothing is saved as the payer: neither decides whose pages are listed. */
+const joinTeams = (...teams: { id: string; name: string }[]) =>
+  act(() => {
+    useUser.setState({ currentUser: { id: 'u1', organizationId: null } as never });
+    useSelectedAccount.setState({ selectedAccount: { id: 'u1', name: 'Me', personal: true, credits: 0 } });
+    client.setQueryData(['organizations', 'user', 'u1'], teams);
+  });
+const joinTeam = (id: string | null, name = 'Acme') => joinTeams(...(id ? [{ id, name }] : []));
 function renderPage(
   search: ExploreSearch = {},
   Wrapper: React.ComponentType<{ children: React.ReactNode }> = React.Fragment
@@ -109,7 +111,12 @@ beforeEach(() => {
   });
   joinTeam('team-1');
 });
-afterEach(() => joinTeam(null));
+afterEach(() =>
+  act(() => {
+    useUser.setState({ currentUser: null });
+    useSelectedAccount.setState({ selectedAccount: null });
+  })
+);
 
 describe('From {team} on Discover', () => {
   it("shows the team's four newest pages in their own section, between the stage and the week's pages", async () => {
@@ -261,7 +268,7 @@ describe('Your team tab', () => {
     expect(pageTitles(document.body)).toEqual([]);
 
     answers.team = teamPages('team-1', item('t1'));
-    client.clear();
+    client.removeQueries({ queryKey: ['explore'] });
     show({ tab: 'team', q: 'x' });
     await waitFor(() => expect(pageTitles(document.body)).toEqual(['Page t1']));
     answers.public = new Promise(() => undefined);
@@ -279,7 +286,7 @@ describe('when the team changes', () => {
     let answer: (pages: ExploreResponse) => void = () => undefined;
     answers.team = new Promise(resolve => (answer = resolve));
     joinTeam('team-2', 'Globex');
-    const after = screen.getByRole('region', { name: 'From Globex' });
+    const after = await screen.findByRole('region', { name: 'From Globex' });
     expect(pageTitles(after)).toEqual([]);
 
     await act(async () => answer(teamPages('team-2', item('g1'))));
@@ -289,13 +296,13 @@ describe('when the team changes', () => {
   it.each([
     ['another team', 'team-2'],
     ['no team', undefined],
-  ])('drops an answer for %s and checks who the viewer is, once', async (_case, teamId) => {
+  ])('drops an answer for %s and checks who the viewer is and what they belong to, once', async (_case, teamId) => {
     answers.team = teamPages(teamId, item('other'));
     const invalidate = vi.spyOn(client, 'invalidateQueries');
     renderPage({ tab: 'team' });
     await screen.findByTestId('explore-error');
     expect(pageTitles(document.body)).toEqual([]);
-    expect(invalidate.mock.calls).toEqual([[{ queryKey: ['identify'] }]]);
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ['identify'] }], [{ queryKey: ['organizations', 'user'] }]]);
     expect(teamRequests()).toHaveLength(1);
   });
 
@@ -307,6 +314,45 @@ describe('when the team changes', () => {
     await act(() => client.invalidateQueries({ queryKey: ['explore'] }));
     await waitFor(() => expect(screen.queryByText('Page t1')).toBeNull());
     expect(screen.queryByTestId('explore-team-empty')).toBeNull();
+  });
+});
+
+describe('in several organizations', () => {
+  const inBoth = (): ExploreResponse => ({
+    items: [
+      item('a1', { organization: { id: 'team-1', name: 'Acme' } }),
+      item('g1', { organization: { id: 'team-2', name: 'Globex' } }),
+    ],
+    nextSkip: null,
+    teamIds: ['team-1', 'team-2'],
+  });
+  beforeEach(() => {
+    joinTeams({ id: 'team-1', name: 'Acme' }, { id: 'team-2', name: 'Globex' });
+    answers.team = inBoth();
+  });
+
+  it('lists every organization on one tab and names the one each page is from', async () => {
+    renderPage({ tab: 'team' });
+    const list = await screen.findByRole('region', { name: 'From your organizations' });
+    await waitFor(() => expect(pageTitles(list)).toEqual(['Page a1', 'Page g1']));
+    expect(
+      within(list)
+        .getAllByTestId('explore-card-organization')
+        .map(node => node.textContent)
+    ).toEqual(['Acme', 'Globex']);
+  });
+
+  it('keeps showing pages when the server lists fewer organizations than the browser knows', async () => {
+    answers.team = { ...inBoth(), items: [item('a1')], teamIds: ['team-1'] };
+    renderPage({ tab: 'team' });
+    expect(await screen.findAllByTestId('explore-card')).toHaveLength(1);
+  });
+
+  it('drops pages from an organization the browser does not know', async () => {
+    answers.team = { ...inBoth(), teamIds: ['team-1', 'team-3'] };
+    renderPage({ tab: 'team' });
+    await screen.findByTestId('explore-error');
+    expect(pageTitles(document.body)).toEqual([]);
   });
 });
 

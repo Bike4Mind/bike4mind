@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   denial: vi.fn(),
   meter: vi.fn(),
   pause: vi.fn(),
+  selected: vi.fn(),
+  resolvePayer: vi.fn(),
   MissionPayerLostError: class extends Error {},
   loadCharter: vi.fn(),
   enroll: vi.fn(),
@@ -43,11 +45,13 @@ vi.mock('@bike4mind/server-utils/deepAgent/wakeMetering', () => ({
   userAiAccessDenial: mocks.denial,
   missionWakeMeter: mocks.meter,
   pauseMission: mocks.pause,
+  resolveMissionPayer: mocks.resolvePayer,
   MISSION_PAYER_LOST_BLOCKER: 'Mission paused: organization is no longer available.',
   MissionPayerLostError: mocks.MissionPayerLostError,
   MissionModelRefusedError: class extends Error {},
   isInsufficientCredits: () => false,
 }));
+vi.mock('@bike4mind/server-utils/billing/resolveRequestPayer', () => ({ resolveSelectedBillingOrgId: mocks.selected }));
 vi.mock('@bike4mind/server-utils/deepAgent/enroll', () => ({ enrollDeepAgent: mocks.enroll }));
 vi.mock('@bike4mind/server-utils/deepAgent/store', () => ({
   MongoDeepAgentStore: class {
@@ -139,6 +143,28 @@ describe('POST /api/deep-agent/spin stored payer', () => {
 
     expect(mocks.meter).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'agent-1', expect.anything());
     expect(mocks.resolveBackend).toHaveBeenCalledExactlyOnceWith('wake-model', expect.anything(), undefined, meter);
+  });
+
+  it('stores the payer resolved for the caller on a new agent', async () => {
+    mocks.selected.mockResolvedValue('org-1');
+    mocks.resolvePayer.mockResolvedValue('org-1');
+    mocks.enroll.mockResolvedValue({ agentId: 'agent-new' });
+
+    await call(admin, {});
+
+    expect(mocks.resolvePayer).toHaveBeenCalledExactlyOnceWith(admin, 'org-1');
+    expect(mocks.enroll).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ ownerUserId: 'admin-1', billingOrganizationId: 'org-1' }),
+      expect.anything()
+    );
+  });
+
+  it('refuses an account the caller does not belong to before enrolling', async () => {
+    mocks.resolvePayer.mockRejectedValueOnce(new mocks.MissionPayerLostError('no longer'));
+    const res = await call(admin, {});
+    expect(res._getStatusCode()).toBe(403);
+    expect(mocks.enroll).not.toHaveBeenCalled();
+    expect(mocks.pause).not.toHaveBeenCalled();
   });
 
   it('pauses an ineligible mission before building a backend', async () => {

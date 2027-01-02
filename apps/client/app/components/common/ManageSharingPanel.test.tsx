@@ -18,6 +18,9 @@ const userState = vi.hoisted(() => ({
 vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: (select: (state: typeof userState) => unknown) => select(userState),
 }));
+vi.mock('@client/app/hooks/data/organizations', () => ({
+  useGetUserOrganizations: () => ({ data: [{ id: 'org-1', name: 'Acme' }], isLoading: false, isError: false }),
+}));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 import { api } from '@client/app/contexts/ApiContext';
 import { toast } from 'sonner';
@@ -132,8 +135,7 @@ describe('ManageSharingPanel', () => {
       };
 
       beforeEach(() => {
-        userState.currentUser = { id: 'u1', organizationId: 'org-1' };
-        useSelectedAccount.setState({ selectedAccount: { id: 'org-1', name: 'Acme', personal: false } as never });
+        useSelectedAccount.setState({ selectedAccount: { id: 'u1', name: 'Personal', personal: true } as never });
       });
       afterEach(() => useSelectedAccount.setState({ selectedAccount: null }));
 

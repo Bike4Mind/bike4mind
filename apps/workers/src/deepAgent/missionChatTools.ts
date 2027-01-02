@@ -11,7 +11,7 @@ import {
 import { canCreateMissions } from '@bike4mind/server-utils/deepAgent/missionAccess';
 import { MongoDeepAgentStore } from '@bike4mind/server-utils/deepAgent/store';
 import { runMissionFirstWake } from '@bike4mind/server-utils/deepAgent/firstWake';
-import { assertOwnerCanFundWake } from '@bike4mind/server-utils/deepAgent/wakeMetering';
+import { assertOwnerCanFundWake, MissionPayerLostError } from '@bike4mind/server-utils/deepAgent/wakeMetering';
 import { recordFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import type { RequestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 
@@ -63,8 +63,15 @@ async function resolveAgentByName(callerUserId: string, agentName: string): Prom
   return { agent: matches[0] };
 }
 
-/** `origin` is where the enclosing run was started from, so a mission's first wake is counted under that client. */
-export const createMissionChatTools = (origin: RequestOrigin): Record<string, ToolDefinition> => ({
+/**
+ * `origin` is where the enclosing run was started from, so a mission's first wake is counted under that client.
+ * `payer` is the account paying for that run (an organization id, or null for personal credits); a mission
+ * created in it keeps that payer.
+ */
+export const createMissionChatTools = (
+  origin: RequestOrigin,
+  payer: string | null
+): Record<string, ToolDefinition> => ({
   create_mission: {
     name: 'create_mission',
     implementation: context => ({
@@ -80,10 +87,12 @@ export const createMissionChatTools = (origin: RequestOrigin): Record<string, To
         if ('error' in resolved) return resolved.error;
         const { agent } = resolved;
         try {
-          await assertOwnerCanFundWake(context.user, logger);
+          await assertOwnerCanFundWake(context.user, logger, payer);
         } catch (error) {
           if (getQuestErrorCode(error) === 'insufficient_credits')
             return 'You are out of credits, so the mission was not started.';
+          if (error instanceof MissionPayerLostError)
+            return 'You are not a member of the organization paying for this chat, so the mission was not started. Pick another account and try again.';
           throw error;
         }
         const store = new MongoDeepAgentStore();
@@ -91,6 +100,8 @@ export const createMissionChatTools = (origin: RequestOrigin): Record<string, To
           {
             b4mAgentId: agent.id,
             callerUserId: context.userId,
+            expectedOwnerUserId: context.userId,
+            billingOrganizationId: payer,
             callerIsAdmin: Boolean(context.user.isAdmin),
             apiKeyModelAdmission:
               context.authOrigin === 'apiKey'
@@ -178,4 +189,4 @@ export const createMissionChatTools = (origin: RequestOrigin): Record<string, To
 });
 
 /** Tool names to append to enabledTools wherever the mission chat tools are injected. */
-export const MISSION_CHAT_TOOL_NAMES = Object.keys(createMissionChatTools({}));
+export const MISSION_CHAT_TOOL_NAMES = Object.keys(createMissionChatTools({}, null));

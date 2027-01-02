@@ -41,7 +41,9 @@ const OWNER_METER_ALLOWED: Record<string, string> = {
 
 describe('web routes bill the account selected in the web client', () => {
   it('never use the resolver that skips the selection', () => {
-    expect(filesMatching('billing/resolveRequestBillingOrgId')).toEqual(Object.keys(SYNC_RESOLVER_ALLOWED).sort());
+    expect(filesMatching('billing/resolveRequestBillingOrgId|resolvePayerWithoutSelection')).toEqual(
+      Object.keys(SYNC_RESOLVER_ALLOWED).sort()
+    );
   });
 
   it('resolve the selection wherever they check or meter an owner instead of the request', () => {

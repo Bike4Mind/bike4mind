@@ -1,5 +1,5 @@
-import { User } from '@bike4mind/database';
-import { IOrganizationDocument } from '@bike4mind/common';
+import { organizationRepository, User } from '@bike4mind/database';
+import { workingOrganizationId } from '@bike4mind/common';
 
 /** How a Feedback writer identifies the submitter: an authenticated session's own id, or - for
  * the anonymous branch of the create handler only - the email the request carried.
@@ -28,16 +28,14 @@ export async function resolveFeedbackOrganization(
   // because it would match an arbitrary email-less account rather than nothing.
   if ('email' in lookup && !lookup.email) return { organization: 'Unknown', organizationId: null };
 
-  // Typed populate rather than a cast through `unknown`: the cast erased the User schema's ref, so
-  // pointing `organizationId` at a different collection would still have compiled.
-  const user =
-    'userId' in lookup
-      ? await User.findById(lookup.userId).populate<{ organizationId: IOrganizationDocument }>('organizationId')
-      : await User.findOne({ email: lookup.email }).populate<{ organizationId: IOrganizationDocument }>(
-          'organizationId'
-        );
-
-  const organizationDoc = user?.organizationId;
+  const user = 'userId' in lookup ? await User.findById(lookup.userId) : await User.findOne({ email: lookup.email });
+  const workingOrgId =
+    user &&
+    workingOrganizationId({
+      selectedOrgId: user.organizationId ? String(user.organizationId) : null,
+      memberOrgIds: await organizationRepository.findMembershipOrgIds(user.id),
+    });
+  const organizationDoc = workingOrgId ? await organizationRepository.findById(workingOrgId) : null;
   return {
     organization: organizationDoc?.name || 'Unknown',
     organizationId: organizationDoc?.id ?? null,

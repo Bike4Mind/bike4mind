@@ -60,6 +60,10 @@ const PatchSchema = z.object({
   // REMOVE a tag through the API, which is half of the CRUD the owner needs.
   tags: PublishTagsSchema.optional(),
   visibility: VisibilitySchema.optional(),
+  organizationId: z
+    .string()
+    .regex(/^[a-f0-9]{24}$/)
+    .optional(),
   commentPolicy: CommentPolicySchema.optional(),
   // Search-engine opt-in. Accepted at any visibility (owners commonly set it before
   // flipping to public), but only has an effect while the artifact is open-public -

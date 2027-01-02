@@ -478,6 +478,28 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       'publicLakeScope'
     );
   });
+  it('carries the server-set workingOrganizationId, null included, and never one from the body', async () => {
+    mockedGetAvailableModels.mockResolvedValue([
+      { id: 'gpt-4', type: 'text', name: 'GPT-4', max_tokens: 100, contextWindow: 1000, pricing: {} },
+    ] as never);
+    mockDb.quests.create.mockResolvedValue({ id: 'quest-1', promptMeta: {} });
+    mockDb.adminSettings.getSettingsValue.mockResolvedValue('text-embedding-ada-002');
+    const queuedFor = async (extra: { workingOrganizationId?: string | null }, bodyExtra = {}) => {
+      const invoke = makeInvoke();
+      await invoke.invoke({
+        body: { ...body, ...bodyExtra } as never,
+        userId: OWNER_ID,
+        authOrigin: 'internal',
+        ...extra,
+      });
+      const queued = JSON.parse(JSON.stringify((invoke as unknown as { questStartParams: unknown }).questStartParams));
+      return QuestStartBodySchema.parse(queued);
+    };
+
+    expect((await queuedFor({ workingOrganizationId: 'org-ws' })).workingOrganizationId).toBe('org-ws');
+    expect((await queuedFor({ workingOrganizationId: null })).workingOrganizationId).toBeNull();
+    expect(await queuedFor({}, { workingOrganizationId: 'org-other' })).not.toHaveProperty('workingOrganizationId');
+  });
   // A retried turn is a new request: it names the visit it was retried in, not the first attempt's.
   it("carries the retry request's visitId when a quest is retried", async () => {
     mockedGetAvailableModels.mockResolvedValue([

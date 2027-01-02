@@ -135,7 +135,8 @@ export class WorkflowStepHandler {
   constructor(
     slackClient: SlackClient,
     logger: Logger,
-    private readonly slackTeamId: string | undefined
+    private readonly slackTeamId: string | undefined,
+    private readonly installationId?: string
   ) {
     this.slackClient = slackClient;
     this.logger = logger;
@@ -320,7 +321,8 @@ export class WorkflowStepHandler {
     message: string
   ): Promise<void> {
     try {
-      const { chatCompletionDefaults, eventBus } = getSlackDeps();
+      const { chatCompletionDefaults, eventBus, organizations } = getSlackDeps();
+      const { payerOrgId, settingsOrgId } = await organizations.resolve(user, this.installationId);
       // any: defaultChatCompletionOptions provides remaining IChatCompletionServiceOptions fields at runtime
       const chatCompletion = new ChatCompletionInvoke({
         ...chatCompletionDefaults.defaultChatCompletionOptions,
@@ -367,8 +369,9 @@ export class WorkflowStepHandler {
           disableUserIntegrations: true,
           skipAutoOffers: true,
           tools: [],
-          organizationId: user.organizationId,
+          organizationId: payerOrgId,
         },
+        workingOrganizationId: settingsOrgId ?? null,
         userId: user.id,
         // A Slack-linked user, not a B4M session or a b4m_live_ key (see ToolContext.authOrigin).
         authOrigin: 'internal',

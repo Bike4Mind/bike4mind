@@ -2,6 +2,7 @@ import { trackExploreListingHandover } from '@bike4mind/server-utils/services/pu
 import type { Request } from 'express';
 import { publishedArtifactRepository } from '@bike4mind/database/content';
 import { orgArtifactRoleRepository } from '@bike4mind/database/models/content/OrgArtifactRoleModel';
+import { departedMemberSchedulesDb } from '@bike4mind/server-utils/organizations/departedMemberSchedulesDb';
 import { z } from 'zod';
 import {
   ASSIGNABLE_ORG_ROLES,
@@ -96,6 +97,7 @@ const handler = adminApi({
             userApiKeys: userApiKeyRepository,
             publishedArtifacts: publishedArtifactRepository,
             orgArtifactRoles: orgArtifactRoleRepository,
+            ...departedMemberSchedulesDb,
             invites: inviteRepository,
             ...lakeConfigAuditDb,
           },

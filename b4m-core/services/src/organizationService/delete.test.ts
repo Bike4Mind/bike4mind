@@ -47,6 +47,7 @@ describe('organizationService - delete', () => {
   // In-memory grant store, so a second run sees the first run's writes the way a retry would.
   const lakeAdapters = () => ({
     dataLakes: {
+      findIdsCreatedBy: vi.fn().mockResolvedValue([]),
       findByOrganizationId: vi.fn(async (orgId: string) => lakes.filter(lake => lake.organizationId === orgId)),
       update: vi.fn(async (input: { id: string }) => ({ id: input.id })),
       touchIfStable: vi.fn().mockResolvedValue(true),
@@ -82,12 +83,17 @@ describe('organizationService - delete', () => {
           delete: vi.fn(),
         },
         users: {
+          findById: vi.fn().mockResolvedValue(null),
           removeGroupsFromAllUsers: vi.fn(),
           clearOrganizationPointer: vi.fn(),
           findOne: vi.fn().mockResolvedValue(null),
           retireOrgServiceAccount: vi.fn(),
         },
         orgArtifactRoles: { endForDeletedOrganization: vi.fn().mockResolvedValue(undefined) },
+        researchTasks: { recordDepartedPayer: vi.fn() },
+        deepAgentCharters: { recordDepartedPayer: vi.fn() },
+        sessionAgentConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue(0) },
+        dataLakeResearchConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue([]) },
         userApiKeys: {
           revokeLiveByUserId: vi.fn().mockResolvedValue([]),
         },

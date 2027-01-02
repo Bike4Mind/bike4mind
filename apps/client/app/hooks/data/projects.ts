@@ -6,7 +6,7 @@ import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 import { generateMockProjects } from '@client/app/mocks/mockProjects';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
-import { useUser } from '@client/app/contexts/UserContext';
+import { useWorkingOrganization } from '@client/app/hooks/useWorkingOrganization';
 
 /** The server's own refusal text (e.g. a 403 naming what could not be attached), else `fallback`. */
 const serverErrorMessage = (error: unknown, fallback: string): string => {
@@ -52,14 +52,14 @@ export const useCreateProject = (callback?: {
   silentSuccess?: boolean;
 }) => {
   const queryClient = useQueryClient();
-  const { currentUser } = useUser();
+  const { resolveOrganizationId } = useWorkingOrganization();
   return useMutation({
     mutationFn: async (
       project: Pick<IProject, 'name' | 'description'> & { sessionIds?: string[]; fileIds?: string[] }
     ) => {
       const response = await api.post<IProjectDocument>('/api/projects', {
         ...project,
-        organizationId: currentUser?.organizationId ?? undefined,
+        organizationId: await resolveOrganizationId(),
       });
       return response.data;
     },

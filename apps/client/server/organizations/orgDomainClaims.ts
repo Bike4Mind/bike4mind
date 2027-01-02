@@ -380,7 +380,7 @@ type DomainJoinUser = {
 
 /**
  * Adds the user to the claim's org as a read-only member, never raising the seat ceiling.
- * The membership shape (a `users[]` row, `user.organizationId`, a seeded `userDetails` row) must stay
+ * The membership shape (a `users[]` row, fillPayerOnJoin, a seeded `userDetails` row) must stay
  * in sync with applyPartnerRuleMembership (b4m-core/services organizationService).
  */
 async function addMemberViaClaim(
@@ -406,7 +406,7 @@ async function addMemberViaClaim(
     return { joined: false, reason: 'at-capacity', organizationId, seats: fresh.seats };
   }
 
-  await userRepository.update({ id: user.id, organizationId });
+  await userRepository.fillPayerOnJoin(user.id, organizationId);
   await seedDomainMemberDetails(user, organizationId);
   // Only a genuine addition raises an event; repairing old membership stays quiet.
   // The host observer defers successful events until commit when a caller owns a transaction.
@@ -423,12 +423,12 @@ function seedDomainMemberDetails(user: DomainJoinUser, organizationId: string) {
 }
 
 /**
- * Completes a join that wrote the `users[]` row but failed before the org pointer or the
+ * Completes a join that wrote the `users[]` row but failed before the saved payer or the
  * `userDetails` row, so a retry repairs it instead of stopping at already-member. Both writes are
  * idempotent; mirrors the already-member repair in applyPartnerRuleMembership.
  */
 async function repairDomainMembership(user: DomainJoinUser, organizationId: string): Promise<void> {
-  if (user.organizationId !== organizationId) await userRepository.update({ id: user.id, organizationId });
+  await userRepository.fillPayerOnJoin(user.id, organizationId);
   await seedDomainMemberDetails(user, organizationId);
 }
 

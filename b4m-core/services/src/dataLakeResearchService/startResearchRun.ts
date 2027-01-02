@@ -1,8 +1,10 @@
 import {
   getQuestErrorCode,
   insufficientCreditsError,
+  resolveScheduledWorkPayer,
   usdToCredits,
   type IDataLakeDocument,
+  type IDataLakeResearchConfigDocument,
   type IDataLakeResearchConfigRepository,
   type IDataLakeResearchRunDocument,
   type IDataLakeResearchRunRepository,
@@ -14,7 +16,7 @@ import {
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/utils';
 import { areCreditsEnforced } from '../billing/isOperationalBillingEnabled';
-import { researchRunChange } from '../dataLakeService/diffLakeConfig';
+import { researchRunChange, researchSchedulePausedChange } from '../dataLakeService/diffLakeConfig';
 import type { LakeGrant, ManageActor } from '../dataLakeService/manageRule';
 import {
   recordLakeConfigChange,
@@ -24,6 +26,7 @@ import {
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
 import { aiAccessDeniedMessage } from '../userService/accountState';
 import { isPlatformLake } from '../dataLakeService/assertLakeAccess';
+import { RESEARCH_SCHEDULE_OWNER_LEFT_MESSAGE } from './researchAccounts';
 import { assertPlatformResearchBudget, isPlatformBudgetExhaustedError } from './researchBudget';
 import { normalizeResearchLevers } from './researchLevers';
 
@@ -38,7 +41,14 @@ import { normalizeResearchLevers } from './researchLevers';
 
 /** Who started the run: a person pressing Run, or the scheduler with nobody behind it. */
 export type ResearchRunStarter =
-  | { trigger: 'on_demand'; actor: ManageActor; grants: readonly LakeGrant[]; apiKeyId?: string | null }
+  | {
+      trigger: 'on_demand';
+      actor: ManageActor;
+      grants: readonly LakeGrant[];
+      apiKeyId?: string | null;
+      /** The account the lake's owner selected for this run (null = their own credits). Absent bills their saved payer. */
+      payerOrganizationId?: string | null;
+    }
   | { trigger: 'periodic' };
 
 type ResearchRunRefusalReason = Exclude<
@@ -86,7 +96,10 @@ export function isResearchRunBudgetRefusal(error: unknown): boolean {
 
 export interface StartResearchRunAdapters extends LakeConfigAuditAdapters {
   db: LakeConfigAuditAdapters['db'] & {
-    dataLakeResearchConfigs: Pick<IDataLakeResearchConfigRepository, 'findByIdInLake' | 'recordRunStarted'>;
+    dataLakeResearchConfigs: Pick<
+      IDataLakeResearchConfigRepository,
+      'findByIdInLake' | 'recordRunStarted' | 'pauseSchedule'
+    >;
     dataLakeResearchRuns: Pick<
       IDataLakeResearchRunRepository,
       'createRun' | 'countActiveByLake' | 'countStartedSince' | 'findActiveRunTrigger' | 'listBudgetLedgerRows'
@@ -98,7 +111,7 @@ export interface StartResearchRunAdapters extends LakeConfigAuditAdapters {
     // exists to close. `adminSettings` is already wired by `lakeConfigAuditDb` on both real paths.
     adminSettings: NonNullable<LakeConfigAuditAdapters['db']['adminSettings']>;
     users: Pick<IUserRepository, 'findById'>;
-    organizations: Pick<IOrganizationRepository, 'findById'>;
+    organizations: Pick<IOrganizationRepository, 'findById' | 'findMembershipOrgIds'>;
     // REQUIRED for the same reason as the two above: the owner's spend freeze is read here.
     spendFreezes: Pick<ISpendFreezeRepository, 'findActiveForSubject'>;
   };
@@ -136,12 +149,13 @@ export const SCHEDULED_RUN_IN_PROGRESS_MESSAGE = 'A scheduled run is in progress
  * accepts: settlement moves the balance itself (once per run, for the ACTUAL spend), so reserving
  * the ceiling here would double-charge and would need refunding on an early cancel.
  *
- * The holder lookup is deliberately NOT caught (unlike the org read below): every read before this
+ * The holder lookups are deliberately NOT caught: every read before this
  * one already fails the start closed, and starting a run whose balance could not be read is exactly
  * the unbilled spend this gate exists to prevent.
  */
 async function assertResearchRunAffordable(
   owner: Awaited<ReturnType<IUserRepository['findById']>>,
+  payerOrganizationId: string | null,
   costCeilingMicroUsd: number,
   { db }: Pick<StartResearchRunAdapters, 'db'>
 ): Promise<void> {
@@ -156,12 +170,12 @@ async function assertResearchRunAffordable(
     throw insufficientCreditsError('This data lake has no owner able to pay for a research run');
   }
 
-  // The SAME holder the settlement charges - the owner's org pool when they belong to one, the owner
-  // otherwise - resolved the same best-effort way `runLakeResearch` does, so the check and the
-  // charge cannot disagree about who pays.
-  const organization = owner.organizationId
-    ? await db.organizations.findById(owner.organizationId).catch(() => null)
-    : null;
+  // The SAME holder the settlement charges: the payer stored on the run row. An organization that cannot be
+  // read refuses the run, because falling back to the owner would bill the wrong account.
+  const organization = payerOrganizationId ? await db.organizations.findById(payerOrganizationId) : null;
+  if (payerOrganizationId && !organization) {
+    throw insufficientCreditsError('The organization that pays for this research run is no longer available');
+  }
   const holder = organization ?? owner;
 
   // Deterministic round-up, never the stochastic settlement rounding: eligibility must not turn on a
@@ -172,10 +186,30 @@ async function assertResearchRunAffordable(
   if (balance < requiredCredits) {
     throw insufficientCreditsError(
       organization
-        ? `The organization that owns this data lake does not have enough credits for a research run. It has ${Math.floor(balance)} credits and this run can spend up to ${requiredCredits}.`
+        ? `The organization that pays for this data lake's research does not have enough credits for a research run. It has ${Math.floor(balance)} credits and this run can spend up to ${requiredCredits}.`
         : `This data lake's owner does not have enough credits for a research run. They have ${Math.floor(balance)} credits and this run can spend up to ${requiredCredits}.`
     );
   }
+}
+
+/** Backstop for a membership that ended without pausing the owner's schedules. Nobody is behind it. */
+async function pauseForOwnerLeft(
+  config: IDataLakeResearchConfigDocument,
+  lake: LakeConfigAuditLakeRef,
+  { db, logger }: Pick<StartResearchRunAdapters, 'db' | 'logger'>
+): Promise<void> {
+  await db.dataLakeResearchConfigs.pauseSchedule(config.id, lake.id);
+  await recordLakeConfigChange(
+    {
+      actor: { userId: '', isAdmin: false, administeredOrgIds: [] },
+      manageRung: 'system',
+      lake,
+      action: 'update-research-config',
+      target: { kind: 'researchConfig', id: config.id },
+      changes: [researchSchedulePausedChange(config.name, true)],
+    },
+    { db, logger }
+  );
 }
 
 export async function startResearchRun(
@@ -242,6 +276,7 @@ export async function startResearchRun(
 
   // Last of the three rails, so the two cheap common mistakes (a double-clicked Run, a burst) keep
   // their clearer messages, and before the row is written so a refusal leaves no run behind.
+  let payerOrganizationId: string | null | undefined;
   if (isPlatformLake(lake)) {
     // The platform pays and nobody is debited, so the creator's account state is not read at all:
     // the monthly budget is the only spend rail.
@@ -258,9 +293,22 @@ export async function startResearchRun(
     // The owner pays, so it is the owner's freeze that counts, with credits enforced or not. A lake with
     // no owner has nobody to freeze; the balance pre-flight below refuses it when credits are enforced.
     if (owner) {
-      await assertSpendNotFrozen({ userId: owner.id, organizationId: owner.organizationId ?? null }, { db });
+      const payer = resolveScheduledWorkPayer(
+        starter.trigger === 'periodic' ? config : { payerOrganizationId: starter.payerOrganizationId },
+        owner,
+        await db.organizations.findMembershipOrgIds(owner.id)
+      );
+      if (payer.status === 'owner_left') {
+        if (starter.trigger === 'on_demand') {
+          throw new BadRequestError('The selected organization cannot pay for this run: you do not belong to it');
+        }
+        await pauseForOwnerLeft(config, lake, { db, logger });
+        throw researchRunRefused(RESEARCH_SCHEDULE_OWNER_LEFT_MESSAGE, 'schedule_paused');
+      }
+      payerOrganizationId = payer.organizationId;
+      await assertSpendNotFrozen({ userId: owner.id, organizationId: payerOrganizationId }, { db });
     }
-    await assertResearchRunAffordable(owner, levers.costCeilingMicroUsd, { db });
+    await assertResearchRunAffordable(owner, payerOrganizationId ?? null, levers.costCeilingMicroUsd, { db });
   }
 
   const run = await db.dataLakeResearchRuns.createRun({
@@ -271,6 +319,7 @@ export async function startResearchRun(
     trigger: starter.trigger,
     startedByUserId: starter.trigger === 'on_demand' ? starter.actor.userId : null,
     apiKeyId: starter.trigger === 'on_demand' ? (starter.apiKeyId ?? null) : null,
+    ...(payerOrganizationId !== undefined && { payerOrganizationId }),
     startedAt: null,
     completedAt: null,
   });

@@ -4,7 +4,6 @@ import { toast } from 'sonner';
 import type { ArtifactType } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
-import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
 import {
   buildArtifactPublishWiring,
@@ -75,7 +74,6 @@ export function useArtifactActions({ isOwner, onDeleted }: UseArtifactActionsOpt
   const queryClient = useQueryClient();
   const invalidateLiveState = useInvalidateArtifactLiveState();
   const currentUser = useUser(state => state.currentUser);
-  const teamOrg = useTeamOrg();
   const { publishAndShare, modal: publishShareModal } = usePublishShare();
   const [dialog, setDialog] = useState<PendingDialog>(null);
   const [pageModal, setPageModal] = useState<ArtifactPageModalTarget | null>(null);
@@ -113,11 +111,9 @@ export function useArtifactActions({ isOwner, onDeleted }: UseArtifactActionsOpt
           content,
           title: target.title,
           userId: String(currentUser.id),
-          orgId: teamOrg?.id,
         });
         publishAndShare({
           title: target.title || 'Shared artifact',
-          ...(teamOrg ? { orgOption: { label: 'Team', hint: `Members of ${teamOrg.name}` } } : {}),
           ...wiring,
           publish: async (visibility, opts) => {
             const result = await wiring.publish(visibility, opts);
@@ -133,7 +129,7 @@ export function useArtifactActions({ isOwner, onDeleted }: UseArtifactActionsOpt
         publishingRef.current = false;
       }
     },
-    [currentUser, teamOrg, publishAndShare, refreshArtifact]
+    [currentUser, publishAndShare, refreshArtifact]
   );
 
   const copyLiveLink = useCallback(async (target: ArtifactActionTarget) => {

@@ -86,8 +86,8 @@ export async function resolveApiKeyBillingOrg({
  * member (assertApiKeyOrgMembership), so a departed holder fails closed instead of billing anyone.
  *
  * A user-billed key and a session caller keep resolveBillingOrgId's rules: the body's
- * `organization_id`, else (session only) the account selected in the web client, else the caller's home
- * org. A platform admin who names an organization they do not belong to is audited before the request
+ * `organization_id`, else (session only) the account selected in the web client, else the caller's
+ * saved payer. A platform admin who names an organization they do not belong to is audited before the request
  * proceeds (recordAdminNonMemberBilling), so that caller must pass the full request (headers, url);
  * `audit: false` is for lookups that spend nothing.
  */

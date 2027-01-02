@@ -2,15 +2,18 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 
 /**
- * /api/users/[id]/organization has two handlers: GET reads the org document (billing + member
+ * /api/users/[id]/organization has three handlers: GET reads the org document (billing + member
  * data), so only the user themselves or an admin may read it and billing identifiers are stripped
- * for non-owners; DELETE clears the active-org pointer (#1428 escape) delegating authz to the
- * service. Both are captured below so neither loses route-level coverage.
+ * for non-owners; PUT saves the user's own pick; DELETE clears the active-org pointer (#1428 escape) delegating authz to the
+ * service. All are captured below so none loses route-level coverage.
  */
 const h = vi.hoisted(() => ({
   getHandler: null as null | ((req: any, res: any) => unknown),
+  putHandler: null as null | ((req: unknown, res: unknown) => unknown),
   deleteHandler: null as null | ((req: any, res: any) => unknown),
-  userRepository: { update: vi.fn() },
+  userRepository: { savePayerChoice: vi.fn() },
+  findMembershipOrgIds: vi.fn(async (_userId: string): Promise<string[]> => []),
+  findOrganizationById: vi.fn(async (id: string): Promise<unknown> => ({ id })),
   clearActiveOrganization: vi.fn(async () => undefined),
   findAccessibleById: vi.fn(async (_user: unknown, id: string): Promise<unknown> => ({ id })),
 }));
@@ -20,6 +23,10 @@ vi.mock('@server/middlewares/baseApi', () => {
     use: () => chain,
     get: (fn: any) => {
       h.getHandler = fn;
+      return chain;
+    },
+    put: (fn: typeof h.putHandler) => {
+      h.putHandler = fn;
       return chain;
     },
     delete: (fn: any) => {
@@ -53,10 +60,16 @@ const findById = vi.hoisted(() =>
     }),
   }))
 );
+const organizationRepository = vi.hoisted(() => ({
+  shareable: { findAccessibleById: (...args: [unknown, string]) => h.findAccessibleById(...args) },
+  findById: (id: string) => h.findOrganizationById(id),
+  findMembershipOrgIds: (userId: string) => h.findMembershipOrgIds(userId),
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ organizationRepository }));
 vi.mock('@bike4mind/database', () => ({
   User: { findById },
   userRepository: h.userRepository,
-  organizationRepository: { shareable: { findAccessibleById: h.findAccessibleById } },
+  organizationRepository,
 }));
 vi.mock('@bike4mind/services', () => ({ organizationService: { clearActiveOrganization: h.clearActiveOrganization } }));
 
@@ -190,5 +203,52 @@ describe('DELETE /api/users/[id]/organization - clear the active-org pointer (#1
       { db: { users: h.userRepository } }
     );
     expect(res.statusCode).toBe(204);
+  });
+});
+
+describe('PUT /api/users/[id]/organization - save the account the user picked', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.findMembershipOrgIds.mockResolvedValue(['org1']);
+    h.findAccessibleById.mockImplementation(async (_user: unknown, id: string) => ({ id }));
+  });
+
+  const put = async (body: unknown, caller: Record<string, unknown> = {}, id = 'me') => {
+    const { apiKeyInfo, ...user } = caller;
+    const { req, res } = createMocks({ method: 'PUT', query: { id }, body: body as Record<string, unknown> });
+    Object.assign(req, { user: { id: 'me', isAdmin: false, ...user }, apiKeyInfo });
+    await h.putHandler!(req, res);
+    return res;
+  };
+
+  it('saves an organization the user belongs to', async () => {
+    const res = await put({ organizationId: 'org1' });
+    expect(res.statusCode).toBe(204);
+    expect(h.userRepository.savePayerChoice).toHaveBeenCalledExactlyOnceWith('me', 'org1');
+  });
+
+  it('saves Personal as a choice', async () => {
+    await put({ organizationId: null });
+    expect(h.userRepository.savePayerChoice).toHaveBeenCalledExactlyOnceWith('me', null);
+  });
+
+  it.each([
+    ['a former member', () => h.findAccessibleById.mockResolvedValue(null), { organizationId: 'org1' }, {}, 'me'],
+    [
+      'access without membership',
+      () => h.findMembershipOrgIds.mockResolvedValue([]),
+      { organizationId: 'org1' },
+      {},
+      'me',
+    ],
+    ['a platform admin outside the organization', () => {}, { organizationId: 'org2' }, { isAdmin: true }, 'me'],
+    ['another user', () => {}, { organizationId: 'org1' }, {}, 'someone-else'],
+    ['an admin acting for another user', () => {}, { organizationId: null }, { isAdmin: true }, 'someone-else'],
+    ['an API key', () => {}, { organizationId: 'org1' }, { apiKeyInfo: { keyId: 'k' } }, 'me'],
+    ['a body naming no account', () => {}, {}, {}, 'me'],
+  ])('refuses %s and saves nothing', async (_case, arrange, body, caller, id) => {
+    arrange();
+    await expect(put(body, caller, id)).rejects.toThrow();
+    expect(h.userRepository.savePayerChoice).not.toHaveBeenCalled();
   });
 });

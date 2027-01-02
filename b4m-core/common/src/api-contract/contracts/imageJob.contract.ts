@@ -2,6 +2,7 @@ import { defineEndpoint } from '../defineEndpoint';
 import {
   BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION,
   BILLING_ORGANIZATION_STALE_KEY_DESCRIPTION,
+  UNNAMED_ACCOUNT_PAYER,
 } from '../../schemas/billingOrganization';
 import { EXAMPLE_GROUP_ID, EXAMPLE_RESOURCE_ID } from '../exampleIds';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
@@ -79,8 +80,9 @@ export const createImageJobContract = defineEndpoint({
     '`idempotency_key_reused`. Keys are scoped to the billed account and to `count`, so the same key sent ' +
     'with a different `count` or `organization_id` starts new jobs, which are charged. Set `organization_id` ' +
     'to bill an organization you belong to, or `null` to bill ' +
-    'your personal credits; omitted, the jobs bill your home organization (or your personal credits if you ' +
-    'have none). An organization-billed API key always bills its own organization (see `organization_id`). ' +
+    'your personal credits; omitted, the jobs bill ' +
+    `${UNNAMED_ACCOUNT_PAYER}. ` +
+    'An organization-billed API key always bills its own organization (see `organization_id`). ' +
     'This replaces `POST /api/v1/image-generations` and `POST /api/v1/image-edits`.',
   tags: ['Images'],
   auth: 'apiKeyOrJwt',

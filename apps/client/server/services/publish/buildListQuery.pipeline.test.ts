@@ -44,6 +44,7 @@ vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({
 }));
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   Organization: { find: () => ({ select: () => ({ lean: () => Promise.resolve([{ _id: 'org-1' }]) }) }) },
+  organizationRepository: { findMembershipOrgIds: async () => ['org-1'] },
 }));
 
 // buildListQuery is left REAL - imported directly from its own file rather than via

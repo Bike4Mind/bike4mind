@@ -73,6 +73,7 @@ vi.mock('@bike4mind/server-utils/auth/assertAiAccessAllowed', () => ({
 vi.mock('@bike4mind/server-utils/generationJobs/wiring', () => ({ getCreateRenderJobsDeps: () => mocks.deps }));
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: {
+    findMembershipOrgIds: async () => [HOME_ORG, BILLABLE_ORG],
     shareable: { findAccessibleById: mocks.findAccessibleById },
   },
 }));

@@ -23,6 +23,7 @@ import {
   type McpConnectionListEntry,
   type McpConnectionOwner,
   type McpToolSettingsUpdate,
+  workingOrganizationId,
 } from '@bike4mind/common';
 import { mcpConnectionRepository } from '@bike4mind/database/models/ai/McpConnectionModel';
 import { RemoteMcpError } from '@bike4mind/mcp/remote';
@@ -302,9 +303,13 @@ export async function createConnection(
   );
 
   const forUser = owner.ownerType === 'user';
-  // String() first: the membership ids are strings, so an ObjectId pointer never matched them.
-  const selectedOrgId = forUser && actor.organizationId ? String(actor.organizationId) : undefined;
-  const organizationId = selectedOrgId && context.organizationIds.includes(selectedOrgId) ? selectedOrgId : undefined;
+  const organizationId = forUser
+    ? workingOrganizationId({
+        // String() first: the membership ids are strings, so an ObjectId pointer never matched them.
+        selectedOrgId: actor.organizationId ? String(actor.organizationId) : null,
+        memberOrgIds: context.organizationIds,
+      })
+    : undefined;
   const description = cleanConnectionDescription(body.description ?? '');
   const base = {
     ...owner,

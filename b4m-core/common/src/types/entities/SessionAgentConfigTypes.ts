@@ -1,3 +1,4 @@
+import type { ScheduledWorkAccounts } from '../../utils/scheduledWork';
 import { IBaseRepository } from './BaseTypes';
 
 export interface ISessionAgentConfigProactiveMessaging {
@@ -45,7 +46,8 @@ export interface ISessionAgentConfigProactiveMessaging {
   lastProactiveMessageAt?: Date;
 }
 
-export interface ISessionAgentConfig {
+/** The accounts are stamped by the server on every save, with `userId`. */
+export interface ISessionAgentConfig extends ScheduledWorkAccounts {
   /**
    * The unique identifier for the config
    */
@@ -127,6 +129,20 @@ export interface ISessionAgentConfigRepository extends IBaseRepository<ISessionA
     agentId: string,
     timestamp: Date
   ) => Promise<ISessionAgentConfigDocument | null>;
+
+  /** Switch one config's messages off. Saving it again switches them back on. */
+  pauseProactiveMessaging: (id: string) => Promise<void>;
+
+  /**
+   * Switch off the enabled messages of a user who left an organization, where it is the stored payer or working
+   * organization. `includeUnstored` adds configs with no stored payer, for a user whose saved payer it was.
+   * Returns how many were switched off.
+   */
+  pauseForDepartedOwner: (
+    userId: string,
+    organizationId: string,
+    options: { includeUnstored: boolean }
+  ) => Promise<number>;
 
   /**
    * Delete configs for a session (when session is deleted)

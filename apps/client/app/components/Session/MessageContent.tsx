@@ -92,7 +92,6 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import ShareOutlinedIcon from '@mui/icons-material/ShareOutlined';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
 import { findOfficialPost, findPublishedByReply, replyPublisher } from '@client/app/utils/publishApi';
-import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import PushPinIcon from '@mui/icons-material/PushPin';
 import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 import { useGetQuest, useUpdateQuest } from '@client/app/hooks/data/quests';
@@ -618,7 +617,6 @@ const MessageContent: React.FC<ContentProps> = memo(
 
     // Publish-and-share: snapshot this reply to a public /p/r URL + social bar.
     const { publishAndShare: publishAndShareReply, modal: shareModal } = usePublishShare();
-    const teamOrg = useTeamOrg();
     const hasShareableReply = !!(extractedReplies[0] || messageData.reply);
 
     // Correct-and-retry. Deliberately NOT the existing `isRetry` path: that re-runs this same quest
@@ -673,11 +671,10 @@ const MessageContent: React.FC<ContentProps> = memo(
       const replyId = messageData.id;
       const markdown = extractedReplies[0] || messageData.reply || undefined;
       void publishAndShareReply({
-        publish: replyPublisher({ sessionId, messageId: messageData.id, orgId: teamOrg?.id }),
+        publish: replyPublisher({ sessionId, messageId: messageData.id }),
         resolvePublished: () => findPublishedByReply(replyId),
         resolveOfficialPost: organizationId => findOfficialPost(organizationId, { sourceMessageId: replyId }),
         policySource: { sessionId },
-        ...(teamOrg ? { orgOption: { label: 'Team', hint: `Members of ${teamOrg.name}` } } : {}),
         title: messageData.prompt?.slice(0, 80) || (APP_NAME ? `Shared from ${APP_NAME}` : 'Shared reply'),
         markdown,
         // Sharing a REPLY snapshots its markdown including any <artifact> body, so this surface can
@@ -694,7 +691,6 @@ const MessageContent: React.FC<ContentProps> = memo(
       messageData.promptMeta,
       sessionId,
       extractedReplies,
-      teamOrg,
       publishAndShareReply,
     ]);
 

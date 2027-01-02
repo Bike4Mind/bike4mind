@@ -118,6 +118,9 @@ const DataLakeResearchConfigSchema = new Schema<IDataLakeResearchConfigDocument>
     lastUpdatedByUserId: { type: String, default: null },
     lastRunAt: { type: Date, default: null },
     feedCursor: { type: ResearchFeedCursorSchema, default: null },
+    // No defaults: absent means saved before the accounts were stored, null means personal credits or no organization.
+    payerOrganizationId: { type: String },
+    workingOrganizationId: { type: String },
   },
   {
     timestamps: true,
@@ -240,6 +243,53 @@ class DataLakeResearchConfigRepository
   async deleteConfig(id: string, dataLakeId: string): Promise<boolean> {
     const res = await this.configModel.deleteOne({ _id: id, dataLakeId }).catch(nullOnCastError);
     return (res?.deletedCount ?? 0) > 0;
+  }
+
+  async pauseSchedule(id: string, dataLakeId: string): Promise<void> {
+    await this.configModel.updateOne(
+      { _id: id, dataLakeId },
+      { $set: { schedulePaused: true } },
+      { runValidators: true }
+    );
+  }
+
+  async pauseForDepartedOwner({
+    organizationId,
+    lakeIds,
+    organizationLakeIds,
+    includeUnstored,
+  }: Parameters<IDataLakeResearchConfigRepository['pauseForDepartedOwner']>[0]): Promise<
+    IDataLakeResearchConfigDocument[]
+  > {
+    if (lakeIds.length === 0) return [];
+    const scheduled = { cadence: { $exists: true, $ne: 'off' as const } };
+    if (includeUnstored) {
+      await this.configModel.updateMany(
+        { ...scheduled, dataLakeId: { $in: lakeIds }, payerOrganizationId: { $exists: false } },
+        { $set: { payerOrganizationId: organizationId } },
+        { runValidators: true }
+      );
+    }
+    if (organizationLakeIds.length > 0) {
+      await this.configModel.updateMany(
+        { ...scheduled, dataLakeId: { $in: organizationLakeIds } },
+        { $set: { workingOrganizationId: organizationId } },
+        { runValidators: true }
+      );
+    }
+    const docs = await this.configModel.find({
+      ...scheduled,
+      dataLakeId: { $in: lakeIds },
+      schedulePaused: { $ne: true },
+      $or: [{ payerOrganizationId: organizationId }, { workingOrganizationId: organizationId }],
+    });
+    if (docs.length === 0) return [];
+    await this.configModel.updateMany(
+      { _id: { $in: docs.map(doc => doc._id) } },
+      { $set: { schedulePaused: true } },
+      { runValidators: true }
+    );
+    return docs.map(doc => ({ ...this.toConfig(doc), schedulePaused: true }));
   }
 
   async deleteForLake(dataLakeId: string): Promise<number> {

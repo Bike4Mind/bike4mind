@@ -28,6 +28,10 @@ import {
   type ResolveAdminRoles,
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, secureParameters } from '@bike4mind/utils';
+import {
+  pauseDepartedMemberSchedules,
+  type PauseDepartedMemberSchedulesAdapters,
+} from '../organizationService/pauseDepartedMemberSchedules';
 import type { OrgArtifactRoleDepartureAdapter } from '../organizationService/purgeOrgMembership';
 import { sendFriendRequest } from '../friendshipService/sendFriendRequest';
 import { addCreditsWithLedgerRow } from '../creditService/addCredits';
@@ -129,7 +133,7 @@ export interface AdminUpdateUserAdapters {
     creditTransactions: ICreditTransactionRepository;
     // Required: moving someone to another organization ends their membership of the old one.
     orgArtifactRoles: OrgArtifactRoleDepartureAdapter;
-  };
+  } & Omit<PauseDepartedMemberSchedulesAdapters['db'], 'users'>;
   /** Resolves the acting admin's role permissions on the re-read below. */
   resolveAdminRoles?: ResolveAdminRoles;
   /**
@@ -309,13 +313,16 @@ export async function adminUpdateUser(
   // the balance outside the ledger `$inc`.
   const writeData = toUserUpdatePartial(builtUser, builtParams);
   delete (writeData as { currentCredits?: number }).currentCredits;
+  // An org move settles the payer below by the shared join and departure rules, never as a plain write.
+  delete (writeData as { organizationId?: string | null }).organizationId;
 
   // Validate the org move before the ledger so an unknown org cannot leave a
   // committed balance behind; the membership writes themselves stay after it.
   let currentOrg: IOrganizationDocument | null = null;
   let newOrg: IOrganizationDocument | null = null;
   if (params.organizationId && user.organizationId !== params.organizationId) {
-    if (user.organizationId) {
+    // A payer the user picked is not the organization the admin is moving them out of, so they only join.
+    if (user.organizationId && !user.hasChosenPayer) {
       currentOrg = await db.organizations.findById(user.organizationId);
       if (!currentOrg) {
         throw new Error('Organization not found');
@@ -386,6 +393,10 @@ export async function adminUpdateUser(
     // Naming the organization the user is already in also lands here, and re-adds them below: not a departure.
     if (String(currentOrg.id) !== params.organizationId) {
       await db.orgArtifactRoles.deleteForDepartedMember(String(currentOrg.id), user.id);
+      // The owner keeps their seat without a users[] row, so for them this is not a departure.
+      if (String(currentOrg.userId) !== user.id) {
+        await pauseDepartedMemberSchedules(user.id, String(currentOrg.id), { db });
+      }
     }
   }
 
@@ -404,6 +415,12 @@ export async function adminUpdateUser(
       await db.organizations.update({ id: newOrg.id, users: updatedUsers });
     }
   }
+
+  if (params.organizationId === null) await db.users.resetPayer(user.id);
+  if (currentOrg && newOrg && String(currentOrg.id) !== String(newOrg.id)) {
+    await db.users.clearPayerForOrganization(user.id, String(currentOrg.id));
+  }
+  if (newOrg) await db.users.fillPayerOnJoin(user.id, String(newOrg.id));
 
   await writeUserUpdate(db.users, writeData);
 

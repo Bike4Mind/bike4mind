@@ -2,6 +2,7 @@ import { defineEndpoint } from '../defineEndpoint';
 import {
   BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION,
   BILLING_ORGANIZATION_STALE_KEY_DESCRIPTION,
+  UNNAMED_ACCOUNT_PAYER,
 } from '../../schemas/billingOrganization';
 import { EXAMPLE_RESOURCE_ID } from '../exampleIds';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
@@ -95,8 +96,8 @@ export const createMusicGenerationContract = defineEndpoint({
     'the same key and body returns the original job, and the same key with a different body is a 422 ' +
     '`idempotency_key_reused`. Omitted fields take the model defaults from `GET /api/v1/music-models`. ' +
     'Set `organization_id` to bill an organization you belong to, or `null` to bill your personal credits; ' +
-    'omitted, the job bills your home organization (or your personal credits if you have none). Keys are ' +
-    'scoped to the billed account, so the same key sent for a different `organization_id` starts a new job. ' +
+    `omitted, the job bills ${UNNAMED_ACCOUNT_PAYER}. ` +
+    'Keys are scoped to the billed account, so the same key sent for a different `organization_id` starts a new job. ' +
     'An organization-billed API key always bills its own organization (see `organization_id`).',
   tags: ['Music'],
   auth: 'apiKeyOrJwt',

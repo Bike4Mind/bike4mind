@@ -109,7 +109,7 @@ export const editImageContract = defineEndpoint({
         '`organization_id` sent with different values is a `422`; so is an empty or blank value for either ' +
         '(a blank is never treated as an omission, which would bill a different payer), and so is any other ' +
         'billing-org-shaped key such as `billing_org_id` or `payerOrgId`, which would otherwise be stripped ' +
-        "and silently bill the caller's home organization. A `run` whose budget cannot cover the " +
+        "and silently bill the caller's default payer. A `run` whose budget cannot cover the " +
         'edit is `422` with `errorCode: "run_budget_exhausted"`.',
       schema: ApiErrorSchema,
     },

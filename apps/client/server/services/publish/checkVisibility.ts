@@ -88,7 +88,9 @@ export async function checkVisibility(
 
   if (artifact.visibility === 'organization') {
     const orgId = artifact.tier === 'organization' ? artifact.scopeId : artifact.organizationId;
-    if (orgId && user.organizationId && String(orgId) === String(user.organizationId)) return { ok: true };
+    const { organizationRepository } = await import('@bike4mind/database');
+    const memberOrgIds = await organizationRepository.findMembershipOrgIds(String(user.id));
+    if (orgId && memberOrgIds.includes(String(orgId))) return { ok: true };
     return { ok: false, status: 403, error: 'Not authorized for this organization' };
   }
   if (artifact.visibility === 'project') {
