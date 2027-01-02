@@ -64063,7 +64063,7 @@ export interface operations {
           'application/json': components['schemas']['invokeFunctionResponse502'];
         };
       };
-      /** @description No function runtime is available, the runtime was slow to start or did not answer, or an asynchronous call could not be queued. Try again later. */
+      /** @description No function runtime is available, the runtime was slow to start or did not answer, the data files of the function are not available, or an asynchronous call could not be queued. Try again later. */
       503: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

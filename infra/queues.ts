@@ -32,7 +32,8 @@ import { mcpHandler } from './mcp';
 import { appUrlForLambdaEnv, cdnUrlForLambdaEnv, router, routerDistributionId } from './router';
 import { searxngUrl } from './searxng';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
-import { callableFunctionDataForEraser } from './callableFunctionData';
+import { callableFunctionDataForCallWorker, callableFunctionDataForEraser } from './callableFunctionData';
+import { callableFunctionSourceFetchForDispatchers } from './callableFunctionSourceFetch';
 import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
 
 // Data Lake Taxonomy Analysis Queue - declared before the chunk/vectorize queues below
@@ -814,14 +815,20 @@ const callableFunctionCallQueueSubscription = subscribeUnlessPreview(
     timeout: '15 minutes',
     memory: '512 MB',
     vpc: lambdaVpc,
-    // Runs the same dispatcher as the web API function (infra/web.ts) with only its runtime grant: without
-    // callableFunctionDataForWeb, a queued call that needs data files or sources ends `data_unavailable`.
+    // Runs the same dispatcher as the web API function (infra/web.ts), so it needs the same runtime, source fetch,
+    // and data bucket to run a call; its data grant omits what only pinning, erasure, and browser links use.
     link: [...allSecrets],
     environment: {
       ...DEFAULT_LAMBDA_ENVIRONMENT,
       ...callableFunctionRuntimeForCallers.environment,
+      ...callableFunctionDataForCallWorker.environment,
+      ...callableFunctionSourceFetchForDispatchers.environment,
     },
-    permissions: [...callableFunctionRuntimeForCallers.permissions],
+    permissions: [
+      ...callableFunctionRuntimeForCallers.permissions,
+      ...callableFunctionDataForCallWorker.permissions,
+      ...callableFunctionSourceFetchForDispatchers.permissions,
+    ],
   },
   {
     ...SINGLE_RECORD_BATCH,

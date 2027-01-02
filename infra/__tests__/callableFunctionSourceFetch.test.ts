@@ -36,13 +36,13 @@ describe('callableFunctionSourceFetch', () => {
     expect(declaration).toMatch(/environment:\s*\{\s*\.\.\.DEFAULT_LAMBDA_ENVIRONMENT\s*\}/);
   });
 
-  it('is invocable by the web API function only through its name and an invoke grant', () => {
+  it('is invocable by the web API function and the queued-call consumer only through its name and an invoke grant', () => {
     expect(source).toMatch(
       /actions:\s*\['lambda:InvokeFunction'\],\s*resources:\s*\[callableFunctionSourceFetch\.arn\]/
     );
     const web = stripComments(read('infra/web.ts'));
-    expect(web).toContain('...callableFunctionSourceFetchForWeb.permissions');
-    expect(web).toContain('...callableFunctionSourceFetchForWeb.environment');
+    expect(web).toContain('...callableFunctionSourceFetchForDispatchers.permissions');
+    expect(web).toContain('...callableFunctionSourceFetchForDispatchers.environment');
   });
 
   it('keeps the handler free of the database and Config', () => {

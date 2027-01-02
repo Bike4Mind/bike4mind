@@ -190,6 +190,8 @@ export const TIMEOUT_MESSAGE = 'The call ran past its time limit.';
 
 export const FUNCTION_RUNTIME_FAULT_MESSAGE = 'The function runtime did not answer. Try again later.';
 
+export const FUNCTION_DATA_UNAVAILABLE_MESSAGE = "The function's data files are not available. Try again later.";
+
 // Refusals about the function or its caller; any other refusal comes from the runtime.
 const FUNCTION_NOT_FOUND_REASONS = new Set(['not_found', 'not_caller', 'disabled', 'source_deleted']);
 
@@ -245,6 +247,9 @@ export function invokeAnswer(call: DispatchFunctionCallResult): InvokeAnswer {
       return { status: 503, body: { error: FUNCTION_RUNTIME_FAULT_MESSAGE } };
     case 'error':
       if (call.reason === 'queue_failed') return { status: 503, body: { error: FUNCTION_QUEUE_FAILED_MESSAGE } };
+      if (call.reason === 'data_unavailable') {
+        return { status: 503, body: { error: FUNCTION_DATA_UNAVAILABLE_MESSAGE } };
+      }
       // A runner that threw, never replied, or was slow to start is a platform fault, not the function's own error.
       if (call.reason === 'runtime_unavailable' || call.reason === 'no_reply' || call.reason === 'start_timeout') {
         return { status: 503, body: { error: FUNCTION_RUNTIME_FAULT_MESSAGE } };

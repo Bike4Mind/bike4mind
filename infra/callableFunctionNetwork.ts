@@ -310,6 +310,13 @@ export function callableFunctionDataEndpointPolicy(bucketArn: string) {
 /** What the web API function's role may do to the function-data bucket's `data/` objects. */
 export const FUNCTION_DATA_DISPATCHER_ACTIONS = ['s3:PutObject', 's3:GetObject', 's3:DeleteObject'];
 
+/**
+ * What the queued-call consumer's role may do: sign links to any `data/` object, and store the live source fetches
+ * of the calls it runs, under FUNCTION_LIVE_SOURCE_KEY_PREFIX only.
+ */
+export const FUNCTION_DATA_CALL_WORKER_READ_ACTIONS = ['s3:GetObject'];
+export const FUNCTION_DATA_CALL_WORKER_WRITE_ACTIONS = ['s3:PutObject'];
+
 /** What the account-erasure worker's and the account-deletion sweep's roles may do, beside listing the keys. */
 export const FUNCTION_DATA_ERASER_ACTIONS = ['s3:DeleteObject'];
 
@@ -358,27 +365,36 @@ export function callableFunctionDataBrowserReaderTrustPolicy(serverRoleArn: stri
 }
 
 /**
- * The function-data bucket's policy: HTTPS only; reads by the dispatcher's role and the browser-link reader's;
- * object writes by the dispatcher's role only; listing and deletes by it and the eraser roles (account erasure and
- * the deletion sweep). Signed links work only through `endpointId`, but the browser-link reader's, which work from
- * anywhere for their first minute.
+ * The function-data bucket's policy: HTTPS only; reads by the dispatcher's role, the queued-call consumer's, and the
+ * browser-link reader's; object writes by the dispatcher's and the consumer's, whose own grant stops at the live
+ * source prefix; listing and deletes by the dispatcher's and the eraser roles (account erasure and the deletion
+ * sweep). Signed links work only through `endpointId`, but the browser-link reader's, which work from anywhere for
+ * their first minute.
  */
 export function callableFunctionDataBucketPolicy({
   bucketArn,
   dispatcherRoleArn,
   browserReaderRoleArn,
+  callWorkerRoleArn,
   eraserRoleArns = [],
   endpointId,
 }: {
   bucketArn: string;
   dispatcherRoleArn: string;
   browserReaderRoleArn: string;
+  /** Empty or unset on a stage without the queued-call consumer. */
+  callWorkerRoleArn?: string;
   eraserRoleArns?: string[];
   endpointId?: string;
 }) {
   const erasers = eraserRoleArns.filter(Boolean);
-  const notDispatcher = { ArnNotEquals: { 'aws:PrincipalArn': dispatcherRoleArn } };
-  const notDispatcherOrReader = { ArnNotEquals: { 'aws:PrincipalArn': [dispatcherRoleArn, browserReaderRoleArn] } };
+  const callWorkers = callWorkerRoleArn ? [callWorkerRoleArn] : [];
+  const notDispatcherOrWorker = {
+    ArnNotEquals: { 'aws:PrincipalArn': callWorkers.length ? [dispatcherRoleArn, ...callWorkers] : dispatcherRoleArn },
+  };
+  const notDispatcherWorkerOrReader = {
+    ArnNotEquals: { 'aws:PrincipalArn': [dispatcherRoleArn, ...callWorkers, browserReaderRoleArn] },
+  };
   // A prefix delete lists the keys first, so erasers pass the list and delete denies, never the read or write ones.
   const notDispatcherOrEraser = {
     ArnNotEquals: { 'aws:PrincipalArn': erasers.length ? [dispatcherRoleArn, ...erasers] : dispatcherRoleArn },
@@ -398,12 +414,12 @@ export function callableFunctionDataBucketPolicy({
         Condition: { Bool: { 'aws:SecureTransport': 'false' } },
       },
       {
-        Sid: 'ReadsByDispatcherAndBrowserReader',
+        Sid: 'ReadsByDispatchersAndBrowserReader',
         Effect: 'Deny',
         Principal: '*',
         Action: FUNCTION_DATA_READ_ACTIONS,
         Resource: `${bucketArn}/*`,
-        Condition: notDispatcherOrReader,
+        Condition: notDispatcherWorkerOrReader,
       },
       {
         Sid: 'ListByDispatcherAndErasers',
@@ -434,12 +450,12 @@ export function callableFunctionDataBucketPolicy({
         Condition: { ArnEquals: { 'aws:PrincipalArn': browserReaderRoleArn }, ...pastBrowserWindow },
       },
       {
-        Sid: 'WritesByDispatcher',
+        Sid: 'WritesByDispatchers',
         Effect: 'Deny',
         Principal: '*',
         Action: FUNCTION_DATA_WRITE_ACTIONS,
         Resource: `${bucketArn}/*`,
-        Condition: notDispatcher,
+        Condition: notDispatcherOrWorker,
       },
       {
         Sid: 'DeletesByDispatcherAndErasers',

@@ -547,6 +547,15 @@ export async function dispatchFunctionCall(
     const runner = options.runner === undefined ? selectCallableFunctionRunner() : options.runner;
     if (!runner) return finish({ outcome: 'refused', reason: 'runtime_unavailable' });
 
+    const pins = fn.pin.dataPins ?? [];
+    row.dataHashes = pins.map(pin => pin.sha256);
+    // Elsewhere the files bucket would be signed for keys that live in the data bucket: refuse loudly instead,
+    // and before queueing, since the queued-call consumer is given the bucket exactly where the web API function is.
+    if ((pins.length > 0 || fn.sources?.length) && !(options.dataReachable ?? callableFunctionDataReachable())) {
+      Logger.error('[CALLABLE_FUNCTION_DATA_NOT_WIRED]', { functionId: fn.id });
+      return finish({ outcome: 'error', reason: 'data_unavailable' });
+    }
+
     if (options.enqueue) {
       const queued = await finish({ outcome: 'queued' });
       try {
@@ -571,13 +580,6 @@ export async function dispatchFunctionCall(
       return finish({ outcome: 'refused', reason: 'budget_exhausted' });
     }
     const outputBytesCap = Math.min(caps.outputBytes, CALLABLE_FUNCTION_LIMITS.outputBytes);
-    const pins = fn.pin.dataPins ?? [];
-    row.dataHashes = pins.map(pin => pin.sha256);
-    // Elsewhere the files bucket would be signed for keys that live in the data bucket: refuse loudly instead.
-    if ((pins.length > 0 || fn.sources?.length) && !(options.dataReachable ?? callableFunctionDataReachable())) {
-      Logger.error('[CALLABLE_FUNCTION_DATA_NOT_WIRED]', { functionId: fn.id });
-      return finish({ outcome: 'error', reason: 'data_unavailable' });
-    }
     // Fetched outside the sandbox before the run, so the runtime keeps its closed network and reads them as files.
     let sources: CallableFunctionStampData[] = [];
     let sourceKeys: string[] = [];
@@ -615,19 +617,22 @@ export async function dispatchFunctionCall(
       return finish({ outcome: 'refused', reason: 'budget_exhausted' });
     }
     const timeoutMs = limitWithin(runMs, waitMs);
+    // Links for exactly this function's files, valid for minutes; the runtime gets links, never the bytes.
+    const signRunData = async (): Promise<CallableFunctionRunData[]> => {
+      const links = [
+        ...(pins.length > 0 ? await (options.signData ?? signCallableFunctionDataLinks)(fn) : []),
+        ...(await signCallableFunctionDataEntries(
+          fn.id,
+          sources.map((entry, index) => ({ ...entry, key: sourceKeys[index] })),
+          options.sources?.storage
+        )),
+      ];
+      return links.map(link => ({ ...link, prefix: fn.id }));
+    };
     let data: CallableFunctionRunData[] | undefined;
     if (pins.length > 0 || sources.length > 0) {
-      // Links for exactly this function's files, valid for minutes; the runtime gets links, never the bytes.
       try {
-        const links = [
-          ...(pins.length > 0 ? await (options.signData ?? signCallableFunctionDataLinks)(fn) : []),
-          ...(await signCallableFunctionDataEntries(
-            fn.id,
-            sources.map((entry, index) => ({ ...entry, key: sourceKeys[index] })),
-            options.sources?.storage
-          )),
-        ];
-        data = links.map(link => ({ ...link, prefix: fn.id }));
+        data = await signRunData();
       } catch (error) {
         Logger.error('[CALLABLE_FUNCTION_DATA_SIGN_FAILED]', describeRunnerError(error));
         return finish({ outcome: 'error', reason: 'data_unavailable' });
@@ -647,7 +652,18 @@ export async function dispatchFunctionCall(
           await runWithFunctionTools<CallableFunctionCallReason>(runPayload, {
             limit: FUNCTION_MCP_LIMITS.callsPerCall,
             deadline: Date.now() + waitMs,
-            run: (payload, runWaitMs) => runWithin(runner, payload, runWaitMs, tenant),
+            run: async (payload, runWaitMs) => {
+              if (!data || !payload.tools?.journal.length) return runWithin(runner, payload, runWaitMs, tenant);
+              // A queued call can outlive its first links, so each rerun reads the same stored files through new ones.
+              const signStarted = Date.now();
+              try {
+                const fresh = { ...payload, data: await signRunData() };
+                return await runWithin(runner, fresh, Math.max(0, runWaitMs - (Date.now() - signStarted)), tenant);
+              } catch (error) {
+                Logger.error('[CALLABLE_FUNCTION_DATA_SIGN_FAILED]', describeRunnerError(error));
+                return { outcome: 'error', reason: 'data_unavailable', durationMs: Date.now() - signStarted };
+              }
+            },
             callTool: request =>
               (options.callFunctionTool ?? callFunctionMcpToolLazily)({
                 callerUserId: caller.id,
