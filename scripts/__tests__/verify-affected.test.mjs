@@ -6,6 +6,7 @@ import {
   forwardedConcurrency,
   keepsFullCoverage,
   needsFullRun,
+  needsInfraTypecheck,
   nodeVersionNotice,
   packageOfFile,
   packagesReachedByForeignInputs,
@@ -13,6 +14,7 @@ import {
   parseTurboLs,
   planLint,
   planRepoChecks,
+  planTurboRuns,
   readTurboJson,
   resolveForeignInput,
   selectAffected,
@@ -125,6 +127,49 @@ describe('selectAffected', () => {
   });
 });
 
+describe('planTurboRuns', () => {
+  const selection = { changed: ['@bike4mind/common'], extra: ['@bike4mind/workers'], root: false };
+
+  it('typechecks with dependents but tests the changed packages only', () => {
+    expect(planTurboRuns({ tasks: ['typecheck', 'test'], selection, fullGraph: false, full: false })).toEqual([
+      { tasks: ['typecheck'], filters: ['--filter=...@bike4mind/common', '--filter=@bike4mind/workers'] },
+      { tasks: ['test'], filters: ['--filter=@bike4mind/common', '--filter=@bike4mind/workers'] },
+    ]);
+  });
+
+  it('typechecks the whole graph for a root config change, still testing only what changed', () => {
+    expect(planTurboRuns({ tasks: ['typecheck', 'test'], selection, fullGraph: true, full: false })).toEqual([
+      { tasks: ['typecheck'], filters: [] },
+      { tasks: ['test'], filters: ['--filter=@bike4mind/common', '--filter=@bike4mind/workers'] },
+    ]);
+  });
+
+  it('runs nothing when no package changed', () => {
+    const none = { changed: [], extra: [], root: false };
+    expect(planTurboRuns({ tasks: ['typecheck', 'test'], selection: none, fullGraph: false, full: false })).toEqual([]);
+  });
+
+  it('runs every task over the whole graph for --full', () => {
+    expect(planTurboRuns({ tasks: ['typecheck', 'test'], selection, fullGraph: false, full: true })).toEqual([
+      { tasks: ['typecheck', 'test'], filters: [] },
+    ]);
+  });
+});
+
+describe('needsInfraTypecheck', () => {
+  it('runs for infra and the source infra compiles', () => {
+    expect(needsInfraTypecheck(['infra/waf.ts'])).toBe(true);
+    expect(needsInfraTypecheck(['sst.config.ts'])).toBe(true);
+    expect(needsInfraTypecheck(['apps/client/server/a.ts'])).toBe(true);
+    expect(needsInfraTypecheck(['b4m-core/common/src/a.ts'])).toBe(true);
+  });
+
+  it('skips for packages infra never reaches', () => {
+    expect(needsInfraTypecheck(['apps/desktop/src/a.ts', 'packages/cli/src/b.ts', 'docs-site/c.md'])).toBe(false);
+    expect(needsInfraTypecheck([])).toBe(false);
+  });
+});
+
 describe('planLint', () => {
   const exists = file => !file.includes('deleted');
 
@@ -132,26 +177,31 @@ describe('planLint', () => {
     expect(planLint(['a/x.ts', 'a/y.md', 'a/deleted.ts', 'b/z.mjs'], exists)).toEqual({
       mode: 'files',
       files: ['a/x.ts', 'b/z.mjs'],
+      configChanged: false,
     });
   });
 
-  it('falls back to a full lint when lint config changed', () => {
-    expect(planLint(['eslint.config.mjs'], exists)).toEqual({ mode: 'full' });
-    expect(planLint(['eslint-rules/no-raw-entity-response.mjs'], exists)).toEqual({ mode: 'full' });
-    expect(planLint(['eslint-suppressions.json'], exists)).toEqual({ mode: 'full' });
-  });
-
-  it('falls back to a full lint when the root manifest or lockfile changed', () => {
-    expect(planLint(['pnpm-lock.yaml'], exists)).toEqual({ mode: 'full' });
-    expect(planLint(['package.json'], exists)).toEqual({ mode: 'full' });
+  it('flags a lint config change but still lints only the changed files', () => {
+    expect(planLint(['eslint.config.mjs'], exists)).toEqual({
+      mode: 'files',
+      files: ['eslint.config.mjs'],
+      configChanged: true,
+    });
+    expect(planLint(['eslint-suppressions.json'], exists)).toEqual({ mode: 'skip', configChanged: true });
+    expect(planLint(['pnpm-lock.yaml', 'package.json'], exists)).toEqual({ mode: 'skip', configChanged: true });
     expect(planLint(['apps/client/package.json', 'apps/client/a.ts'], exists)).toEqual({
       mode: 'files',
       files: ['apps/client/a.ts'],
+      configChanged: false,
     });
   });
 
+  it('runs the full lint only for a full run', () => {
+    expect(planLint(['a/x.ts'], exists, { full: true })).toEqual({ mode: 'full' });
+  });
+
   it('skips when nothing lintable changed', () => {
-    expect(planLint(['docs/a.md'], exists)).toEqual({ mode: 'skip' });
+    expect(planLint(['docs/a.md'], exists)).toEqual({ mode: 'skip', configChanged: false });
   });
 });
 
@@ -161,6 +211,8 @@ describe('parseArgs', () => {
       tasks: ['typecheck'],
       lint: false,
       guards: true,
+      full: false,
+      repoScan: false,
       dry: false,
       skipIfVerified: false,
       turboArgs: ['--concurrency=4'],
@@ -176,6 +228,10 @@ describe('parseArgs', () => {
     expect(parseArgs(['--no-guards'])).toMatchObject({ guards: false, lint: true, turboArgs: [] });
   });
 
+  it('reads --full and --repo-scan as its own flags', () => {
+    expect(parseArgs(['--full', '--repo-scan'])).toMatchObject({ full: true, repoScan: true, turboArgs: [] });
+  });
+
   it('rejects --tasks with no value', () => {
     expect(() => parseArgs(['--tasks'])).toThrow(/--tasks needs a value/);
   });
@@ -188,8 +244,13 @@ describe('planRepoChecks', () => {
     ['pnpm', ['--recursive', '--if-present', '--workspace-concurrency=1', 'run', 'test:repo']],
   ];
 
-  it('runs the guards and builds core before the repo-scan tests for plain `pnpm verify`', () => {
-    expect(planRepoChecks(parseArgs([]), 'abc123', ['--concurrency=2'])).toEqual({ guards, repoScan });
+  it('runs the guards but leaves the repo-scan tests to CI for plain `pnpm verify`', () => {
+    expect(planRepoChecks(parseArgs([]), 'abc123', ['--concurrency=2'])).toEqual({ guards, repoScan: [] });
+  });
+
+  it('builds core before the repo-scan tests with --repo-scan or --full', () => {
+    expect(planRepoChecks(parseArgs(['--repo-scan']), 'abc123', ['--concurrency=2'])).toEqual({ guards, repoScan });
+    expect(planRepoChecks(parseArgs(['--full']), 'abc123', ['--concurrency=2'])).toEqual({ guards, repoScan });
   });
 
   it('runs the guards but not the repo-scan tests for the pre-push hook', () => {
@@ -199,7 +260,7 @@ describe('planRepoChecks', () => {
   });
 
   it('honours --no-guards', () => {
-    expect(planRepoChecks(parseArgs(['--no-guards']), 'abc123', ['--concurrency=2'])).toEqual({
+    expect(planRepoChecks(parseArgs(['--no-guards', '--repo-scan']), 'abc123', ['--concurrency=2'])).toEqual({
       guards: null,
       repoScan,
     });
