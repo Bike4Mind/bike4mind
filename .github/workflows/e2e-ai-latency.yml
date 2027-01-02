@@ -602,7 +602,8 @@ jobs:
         env:
           AI_MODELS_JSON: ${{ needs.setup-matrix.outputs.ai_models }}
           SPEC_FILES_JSON: ${{ needs.setup-matrix.outputs.spec_files }}
-          TRIGGER_LABEL: ${{ steps.trigger.outputs.label }}
+          # Slack header only; the QA ingest below keeps the bare label.
+          TRIGGER_LABEL: ${{ steps.trigger.outputs.label }}${{ github.event_name == 'workflow_dispatch' && format(' by {0}', github.triggering_actor) || '' }}
           BRANCH: ${{ github.ref_name }}
           NOTIFY_API_URL: ${{ steps.config.outputs.api_url }}
           ENV_LABEL: ${{ steps.config.outputs.env_label }}
@@ -877,10 +878,18 @@ jobs:
         run: node qa-src/scripts/qa-report.mjs --results-dir downloaded-results --latency-dir downloaded-results
 
       - name: Send Slack notification
-        if: always()
+        # Same rule as e2e-run.yml's Notify Slack: a dispatched run posts every result (to
+        # SLACK_E2E_DISPATCH_WEBHOOK_URL when it is set); a scheduled run follows
+        # vars.E2E_SLACK_NOTIFY - 'all' (also when unset), 'failures' or 'off'. Anything but a
+        # pass or a skip counts as a failure, a run that could not build its report included.
+        if: >-
+          ${{ always() && (github.event_name == 'workflow_dispatch' || (vars.E2E_SLACK_NOTIFY != 'off' &&
+          (vars.E2E_SLACK_NOTIFY != 'failures' || steps.aggregate.outcome != 'success' ||
+          (steps.aggregate.outputs.overall_status != ':white_check_mark: Passed' &&
+          !startsWith(steps.aggregate.outputs.overall_status, ':fast_forward: Skipped'))))) }}
         uses: slackapi/slack-github-action@b0fa283ad8fea605de13dc3f449259339835fc52 # v2.1.0
         with:
-          webhook: ${{ secrets.SLACK_E2E_WEBHOOK_URL }}
+          webhook: ${{ github.event_name == 'workflow_dispatch' && secrets.SLACK_E2E_DISPATCH_WEBHOOK_URL || secrets.SLACK_E2E_WEBHOOK_URL }}
           webhook-type: incoming-webhook
           payload-file-path: /tmp/slack-payload.json
 

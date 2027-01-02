@@ -31,6 +31,9 @@ on:
       wait_for_deploy:    { type: boolean, required: false, default: false }
       show_credits:       { type: boolean, required: false, default: false }
       trigger_label:      { type: string,  required: true }
+      # Post to Slack whatever the result, ignoring vars.E2E_SLACK_NOTIFY. Set for runs a person
+      # dispatched, so they see a pass as well as a failure.
+      always_notify:      { type: boolean, required: false, default: false }
       concurrency_group:  { type: string,  required: true }
       cancel_in_progress: { type: boolean, required: false, default: false }
     outputs:
@@ -486,20 +489,26 @@ jobs:
 
       - name: Notify Slack
         # Superseded runs stay quiet in Slack; their workflow/status records cancellation.
-        if: ${{ !cancelled() }}
+        # vars.E2E_SLACK_NOTIFY picks what other runs post: 'all' (also when unset), 'failures'
+        # (any outcome but passed or skipped) or 'off'. always_notify runs post every result, to
+        # SLACK_E2E_DISPATCH_WEBHOOK_URL when it is set.
+        if: >-
+          ${{ !cancelled() && (inputs.always_notify || (vars.E2E_SLACK_NOTIFY != 'off' &&
+          (vars.E2E_SLACK_NOTIFY != 'failures' ||
+          (steps.results.outputs.outcome != 'passed' && steps.results.outputs.outcome != 'skipped')))) }}
         uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2
         with:
-          webhook: ${{ secrets.SLACK_E2E_WEBHOOK_URL }}
+          webhook: ${{ inputs.always_notify && secrets.SLACK_E2E_DISPATCH_WEBHOOK_URL || secrets.SLACK_E2E_WEBHOOK_URL }}
           webhook-type: incoming-webhook
           payload: |
             {
-              "text": "Playwright E2E${{ inputs.suite_name && format(' {0}', inputs.suite_name) || ' Tests' }} (${{ inputs.trigger_label }}) - ${{ steps.results.outputs.label || 'Setup/deployment failed' }}",
+              "text": "Playwright E2E${{ inputs.suite_name && format(' {0}', inputs.suite_name) || ' Tests' }} (${{ inputs.trigger_label }}${{ inputs.always_notify && format(' by {0}', github.triggering_actor) || '' }}) - ${{ steps.results.outputs.label || 'Setup/deployment failed' }}",
               "blocks": [
                 {
                   "type": "header",
                   "text": {
                     "type": "plain_text",
-                    "text": "Playwright E2E${{ inputs.suite_name && format(' {0}', inputs.suite_name) || ' Tests' }} (${{ inputs.trigger_label }})"
+                    "text": "Playwright E2E${{ inputs.suite_name && format(' {0}', inputs.suite_name) || ' Tests' }} (${{ inputs.trigger_label }}${{ inputs.always_notify && format(' by {0}', github.triggering_actor) || '' }})"
                   }
                 },
                 {

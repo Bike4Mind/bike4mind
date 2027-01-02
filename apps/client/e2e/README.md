@@ -437,6 +437,18 @@ Each stage that reports to `/status` needs:
 
 The ingest step is best-effort. With the variables unset it logs a `::warning::` and skips, and the job never fails.
 
+### Slack posts
+
+`e2e-run.yml` and `e2e-ai-latency.yml` post each run's result to the `SLACK_E2E_WEBHOOK_URL` channel. Repo variable `E2E_SLACK_NOTIFY` decides which scheduled, Deployer and Verified preview runs post:
+
+| Value | Posts |
+|---|---|
+| `all`, or unset | every result |
+| `failures` | any result but a pass or a skip: failed, setup failed, incomplete, no tests, and for AI Latency also no quality data |
+| `off` | nothing |
+
+A run someone starts with **Run workflow** posts every result whatever the variable says, and its header names who started it (`Run via Dispatch by <user>`), so you can tell when a spec you are trying out has passed. Those posts go to repo secret `SLACK_E2E_DISPATCH_WEBHOOK_URL` when it is set, which keeps them out of the main channel, and to `SLACK_E2E_WEBHOOK_URL` otherwise. Every run still reaches `/status` either way.
+
 ## Debugging
 
 ### Playwright UI Mode

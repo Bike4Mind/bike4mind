@@ -209,5 +209,6 @@ jobs:
       wait_for_deploy:    ${{ github.event_name == 'schedule' || inputs.pr_number == '' }}
       show_credits:       ${{ needs.prep.outputs.show_credits == 'true' }}
       trigger_label:      ${{ needs.prep.outputs.trigger_label }}
+      always_notify:      ${{ github.event_name == 'workflow_dispatch' && inputs.gate_run != 'true' }}
       concurrency_group:  ${{ needs.prep.outputs.concurrency_group }}
       cancel_in_progress: ${{ needs.prep.outputs.cancel_in_progress == 'true' }}
