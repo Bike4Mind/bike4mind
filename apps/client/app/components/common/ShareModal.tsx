@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
 import { useConfirmation } from '@client/app/hooks/useConfirmation';
 import { useUser } from '@client/app/contexts/UserContext';
+import { isEscapeFromOpenListbox } from '@client/app/utils/escapeFromOpenPopup';
 import {
   MAX_EMAIL_MESSAGE_LENGTH,
   MAX_EMAIL_RECIPIENTS,
@@ -633,7 +634,10 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
     <Modal
       className="share-modal"
       open={open}
-      onClose={onClose}
+      onClose={(event, reason) => {
+        if (reason === 'escapeKeyDown' && isEscapeFromOpenListbox(event)) return;
+        onClose();
+      }}
       sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }}
     >
       <Sheet

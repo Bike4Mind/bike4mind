@@ -43,7 +43,16 @@ const mocks = vi.hoisted(() => ({
   } | null,
 }));
 
-vi.mock('./NotebookSpaceShares', () => ({ default: () => null }));
+vi.mock('./NotebookSpaceShares', async () => {
+  const { Select, Option } = await import('@mui/joy');
+  return {
+    default: () => (
+      <Select slotProps={{ button: { 'data-testid': 'space-picker-stub' } as object }}>
+        <Option value="space-1">Design</Option>
+      </Select>
+    ),
+  };
+});
 vi.mock('@client/app/hooks/data/invites', () => ({
   useShareDocument: (options: { onError?: (error: unknown) => void }) => {
     mocks.shareDocumentOptions = options;
@@ -980,5 +989,37 @@ describe('ShareModal - dialog semantics', () => {
     expect(body).not.toContainElement(screen.getByRole('button', { name: /close/i }));
     expect(getComputedStyle(body).overflowY).toBe('auto');
     expect(getComputedStyle(screen.getByRole('dialog')).maxHeight).toBe('calc(100dvh - 32px)');
+  });
+});
+
+describe('ShareModal Escape handling', () => {
+  const renderNotebook = (onClose: () => void) =>
+    render(
+      <TestWrapper>
+        <ShareDocumentModal
+          id="notebook-1"
+          name="My Notebook"
+          type={InviteType.Session}
+          ownerId="u1"
+          open
+          onClose={onClose}
+        />
+      </TestWrapper>
+    );
+
+  it('closes only the open Space list, then the dialog on a second Escape', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    renderNotebook(onClose);
+    const picker = screen.getByTestId('space-picker-stub');
+    await user.click(picker);
+    expect(picker).toHaveAttribute('aria-expanded', 'true');
+
+    await user.keyboard('{Escape}');
+    expect(picker).toHaveAttribute('aria-expanded', 'false');
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

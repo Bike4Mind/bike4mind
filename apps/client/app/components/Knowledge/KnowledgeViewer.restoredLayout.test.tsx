@@ -501,6 +501,44 @@ describe('KnowledgeViewer pane restored on page load', () => {
   });
 });
 
+describe('KnowledgeViewer opened with a tab index from another notebook', () => {
+  beforeEach(() => {
+    useWorkBenchStore.setState({ sessionStates: {} });
+    h.currentSessionId = 'session-B';
+    h.currentSession = { id: 'session-B', knowledgeIds: [] };
+    h.messageFiles = [];
+    h.systemFilesLoading = false;
+    useSessionLayout.setState({ layout: 'noAI', recentArtifacts: [], artifactData: undefined, previewFile: null });
+    setKnowledgeViewer({ selectedTabIndex: 2, showLineNumbers: false });
+  });
+
+  afterEach(() => cleanup());
+
+  const shownFile = () => screen.getByRole('combobox').textContent;
+
+  it('shows a file of this notebook instead of a blank pane', async () => {
+    h.messageFiles = [textFile('only-file')];
+    render(ui(settledClient('session-B')));
+    await act(async () => {});
+
+    expect(shownFile()).toContain('only-file.txt');
+    expect(screen.getByTestId('text-viewer')).toBeVisible();
+  });
+
+  it('returns to the selected file once the rest of the list has loaded', async () => {
+    h.messageFiles = [textFile('file-1')];
+    const client = settledClient('session-B');
+    const { rerender } = render(ui(client));
+    await act(async () => {});
+    expect(shownFile()).toContain('file-1.txt');
+
+    h.messageFiles = [textFile('file-1'), textFile('file-2'), textFile('file-3')];
+    await act(async () => rerender(ui(client)));
+
+    expect(shownFile()).toContain('file-3.txt');
+  });
+});
+
 /**
  * The viewer reads whether the message-files query has answered; it must not attach options of its
  * own to that query, or a later invalidate (an upload, a delete) skips the real fetch.
