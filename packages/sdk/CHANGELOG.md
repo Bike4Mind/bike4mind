@@ -1,5 +1,11 @@
 # @bike4mind/sdk
 
+## 7.20.0
+
+### Minor Changes
+
+- [#11353](https://github.com/Bike4Mind/bike4mind/pull/11353) [`e1f4aa1`](https://github.com/Bike4Mind/bike4mind/commit/e1f4aa12cfcce1d799ffc50bbfafe18bda6844ec) Thanks [@ken-b4m](https://github.com/ken-b4m)! - let readers of a shared notebook open its attachments
+
 ## 7.19.0
 
 ### Minor Changes

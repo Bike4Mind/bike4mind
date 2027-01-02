@@ -1,5 +1,12 @@
 # @bike4mind/db-core
 
+## 1.1.29
+
+### Patch Changes
+
+- Updated dependencies [[`e1f4aa1`](https://github.com/Bike4Mind/bike4mind/commit/e1f4aa12cfcce1d799ffc50bbfafe18bda6844ec)]:
+  - @bike4mind/common@35.24.0
+
 ## 1.1.28
 
 ### Patch Changes
