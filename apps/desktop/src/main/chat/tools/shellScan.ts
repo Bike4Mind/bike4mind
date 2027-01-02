@@ -649,14 +649,134 @@ function redirectOperator(node: Node): string | undefined {
 }
 
 /**
+ * The longest source in which the parser's pieces of a split redirect target are read together. The added work grows
+ * with the square of the length, so a longer source is read one parsed node at a time.
+ */
+const MAX_JOINED_SOURCE = 2048;
+
+function readsSplitTargets(tree: Node['tree']): boolean {
+  return tree.rootNode.endIndex <= MAX_JOINED_SOURCE;
+}
+
+/** A whole `${name}`: the only brace expansion a split redirect target is joined across. */
+const PLAIN_EXPANSION = /^\$\{\w+\}$/;
+
+/** A `$` that begins none of `$name`, `$1`, `${name}` or `$(`. */
+const OTHER_DOLLAR = /\$(?![A-Za-z0-9_(]|\{\w+\})/;
+
+/** A blank or operator character, unescaped, in a plain `word` node. */
+const WORD_BREAK = /[ \t\n;&|<>()]/;
+
+/** Whether `node` is a part of a redirect target whose joined text the scan reads as bash would. */
+function joinable(node: Node): boolean {
+  switch (node.type) {
+    case 'word':
+      return !WORD_BREAK.test(node.text.replace(/\\[^]/g, ''));
+    case 'number':
+    case 'string':
+    case 'raw_string':
+    case 'simple_expansion':
+    case 'command_substitution':
+    case '$':
+      return true;
+    case 'expansion':
+      return PLAIN_EXPANSION.test(node.text);
+    case 'concatenation':
+      return node.children.every(child => child !== null && joinable(child));
+    default:
+      return false;
+  }
+}
+
+/** `redirect`'s source with each single-quoted part emptied, where a `$` is only a character. */
+function unquotedText(redirect: Node): string {
+  const source = redirect.text;
+  const kept: string[] = [];
+  let from = 0;
+  for (const raw of redirect.descendantsOfType('raw_string')) {
+    if (!raw) continue;
+    kept.push(source.slice(from, raw.startIndex - redirect.startIndex), "''");
+    from = raw.endIndex - redirect.startIndex;
+  }
+  kept.push(source.slice(from));
+  return kept.join('');
+}
+
+/**
+ * Whether a descriptor number anywhere in the source is part of the word before it. Bash reads one only as a whole
+ * word, so the parser has then cut a word short, and no target in that source is joined.
+ */
+function cutsAWord(tree: Node['tree']): boolean {
+  let cut = cutTrees.get(tree);
+  if (cut === undefined) {
+    const root = tree.rootNode;
+    const source = root.text;
+    cut = root
+      .descendantsOfType('file_descriptor')
+      .some(node => node !== null && !startsWord(source, node.startIndex - root.startIndex));
+    cutTrees.set(tree, cut);
+  }
+  return cut;
+}
+
+/** Computed once per parsed source: every redirect in it asks. */
+const cutTrees = new WeakMap<Node['tree'], boolean>();
+
+/** Whether a word can begin at `index`: nothing but line continuations since the start or an unescaped word break. */
+function startsWord(source: string, index: number): boolean {
+  let end = index;
+  while (end >= 2 && source.startsWith('\\\n', end - 2)) end -= 2;
+  if (end <= 0) return true;
+  if (!' \t\n;&|<>('.includes(source.charAt(end - 1))) return false;
+  let escapes = 0;
+  while (source.charAt(end - 2 - escapes) === '\\') escapes += 1;
+  return escapes % 2 === 0;
+}
+
+function redirectWords(redirect: Node): string[] {
+  let known = treeRedirectWords.get(redirect.tree);
+  if (!known) treeRedirectWords.set(redirect.tree, (known = new Map()));
+  let words = known.get(redirect.id);
+  if (!words) known.set(redirect.id, (words = readRedirectWords(redirect)));
+  return words;
+}
+
+/** Kept per redirect of a parsed source: each redirect around a nested one asks for its words again. */
+const treeRedirectWords = new WeakMap<Node['tree'], Map<number, string[]>>();
+
+/**
+ * The words bash reads among a redirect's `destination` nodes, the first being its target. The parser splits one word
+ * (`a-$1.log`) into touching nodes. They are joined only when every part is of a kind read as one word here and every
+ * `$` outside single quotes begins a form the parser reads; otherwise each node counts as a word of its own, so the redirect is held.
+ */
+function readRedirectWords(redirect: Node): string[] {
+  const nodes = redirect.childrenForFieldName('destination').filter((node): node is Node => node !== null);
+  const parsed = nodes.map(node => node.text);
+  const touches = nodes.map((node, at) => at > 0 && node.startIndex === nodes[at - 1]?.endIndex);
+  if (!touches.includes(true) || !readsSplitTargets(redirect.tree)) return parsed;
+  const continued = redirect.text.includes('\\\n');
+  if (continued || !nodes.every(joinable) || OTHER_DOLLAR.test(unquotedText(redirect))) return parsed;
+  if (cutsAWord(redirect.tree)) return parsed;
+  const words: string[] = [];
+  parsed.forEach((text, at) => {
+    if (touches[at]) words[words.length - 1] += text;
+    else words.push(text);
+  });
+  const [first = ''] = words;
+  const closing = ['>&', '<&'].includes(redirectOperator(redirect) ?? '') && first.startsWith('-');
+  return closing || wordValue(first).startsWith('&') ? parsed : words;
+}
+
+/**
  * Whether a redirect writes a file. A write can plant config a remembered command then obeys -
  * `cat >> .git/config` before a `git status` - so it is never covered by a pattern.
  */
 function writesFile(node: Node): boolean {
   if (node.type !== 'file_redirect' || !WRITE_OPERATORS.has(redirectOperator(node) ?? '')) return false;
   const target = node.childForFieldName('destination');
-  if (!target || target.type === 'number') return false;
-  const text = unquote(target.text);
+  const [word] = redirectWords(node);
+  if (!target || word === undefined || (target.type === 'number' && word === target.text)) return false;
+  const text = unquote(word);
   return !HARMLESS_REDIRECT_TARGETS.has(text) && !text.startsWith('&') && text !== '-';
 }
 
@@ -8477,19 +8597,32 @@ function holdsWordsAfterTarget(redirect: Node): boolean {
   const closes = redirect.children.some(
     child => child !== null && !child.isNamed && CLOSING_REDIRECT_OPERATORS.has(child.type)
   );
-  return redirect.childrenForFieldName('destination').length > (closes ? 0 : 1);
+  return redirectWords(redirect).length > (closes ? 0 : 1);
 }
 
 /** The redirected statement around `node` one of whose redirects holds words after its target, if any. */
 function statementWithWordsAfterRedirect(node: Node): Node | null {
-  for (let at: Node | null = node.parent; at; at = at.parent) {
-    if (at.type !== 'redirected_statement') continue;
-    const body = at.childForFieldName('body');
-    if (at.namedChildren.some(child => child !== null && child.id !== body?.id && holdsWordsAfterTarget(child))) {
-      return at;
-    }
-  }
-  return null;
+  // Found by position: every `parent` read walks down from the root, too slow to repeat for each command.
+  let held = heldStatements.get(node.tree);
+  if (!held) heldStatements.set(node.tree, (held = readHeldStatements(node.tree)));
+  const around = held.findLast(at => at.start <= node.startIndex && at.end >= node.endIndex && at.node.id !== node.id);
+  return around?.node ?? null;
+}
+
+/** Each parsed source's statements with words after a redirect target, outermost first. */
+const heldStatements = new WeakMap<Node['tree'], HeldStatement[]>();
+
+type HeldStatement = { node: Node; start: number; end: number };
+
+function readHeldStatements(tree: Node['tree']): HeldStatement[] {
+  return tree.rootNode
+    .descendantsOfType('redirected_statement')
+    .filter((node): node is Node => node !== null)
+    .filter(node => {
+      const body = node.childForFieldName('body');
+      return node.namedChildren.some(child => child !== null && child.id !== body?.id && holdsWordsAfterTarget(child));
+    })
+    .map(node => ({ node, start: node.startIndex, end: node.endIndex }));
 }
 
 /** Shells whose `-c` string the scan reads as bash; any other shell's string stays unread. */
@@ -9438,8 +9571,9 @@ function braceExpandedWords(node: Node): Node[] {
     case 'for_statement':
       return node.childrenForFieldName('value').filter((child): child is Node => child !== null);
     case 'file_redirect': {
-      const target = node.childForFieldName('destination');
-      return target ? [target] : [];
+      // Every piece of the target while they are read together, else the first.
+      const pieces = node.childrenForFieldName('destination').filter((child): child is Node => child !== null);
+      return readsSplitTargets(node.tree) ? pieces : pieces.slice(0, 1);
     }
     default:
       return [];
@@ -12826,20 +12960,21 @@ export async function scanShell(
 
     const redirect = async (node: Node): Promise<void> => {
       const target = node.childForFieldName('destination');
-      if (!target || target.type === 'number') return;
-      const text = unquote(target.text);
+      const [word] = redirectWords(node);
+      if (!target || word === undefined || (target.type === 'number' && word === target.text)) return;
+      const text = unquote(word);
       if (HARMLESS_REDIRECT_TARGETS.has(text) || text.startsWith('&')) return;
-      if (!WRITE_OPERATORS.has(redirectOperator(node) ?? '')) noteEnvFile(target.text);
+      if (!WRITE_OPERATORS.has(redirectOperator(node) ?? '')) noteEnvFile(word);
       else {
         const outer = writer;
         writer = node.id;
         try {
-          noteWrite(target.text);
+          noteWrite(word);
         } finally {
           writer = outer;
         }
       }
-      await check(target.text, state.cwd);
+      await check(word, state.cwd);
     };
 
     /**

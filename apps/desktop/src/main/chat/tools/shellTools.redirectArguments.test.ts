@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Node } from 'web-tree-sitter';
 import { hardFloor } from '../permissions/hardFloor';
 import { resolveSubject } from '../permissions/resolveSubject';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
@@ -187,5 +188,140 @@ describe('arguments written after a redirect', () => {
   ])('leaves a command with nothing after its redirects as it was: %j', async command => {
     expect((await scanShell(command, proj, [proj]))?.argumentsAfterRedirect).toBeUndefined();
     expect(await held(command)).toEqual({ auto: false, full: false, floor: 'clear', stops: [] });
+  });
+
+  // The parser splits some of these targets into touching nodes. Bash (3.2 and 5.3) reads each as one word and passes
+  // the command no argument.
+  it.each([
+    'pnpm test > $S/a-$1.log',
+    'git show $base:apps/client/$d/$f.tsx > $d/$f.tsx; pnpm test',
+    'pnpm test > $S/a.log 2>&1',
+    'pnpm test > a-$1.log',
+    'pnpm test > "$S"/a-$1.log',
+    'pnpm test > ${S}/a-${1}.log',
+    "pnpm test > $S/'a'-$1.log",
+    'pnpm test > $S/a-$1.log 2>&1',
+    'pnpm test > $S/a-$1.log 2> $S/e-$1.log',
+    'pnpm test < $S/a-$1.log > $d/$f-$1.out',
+    'pnpm test >> $S/a-$x-$y.log',
+    'pnpm test &> $S/a-$1.log',
+    "true && bash -c 'pnpm test > $S/a-$1.log'",
+  ])('reads a target bash reads as one word as one target: %j', async command => {
+    expect((await scanShell(command, proj, [proj]))?.argumentsAfterRedirect).toBeUndefined();
+    expect((await held(command)).stops).not.toContain('redirect-arguments');
+  });
+
+  // Bash passes the command an argument in each of these, except the last two: a line continuation or a process
+  // substitution inside a target is left split, so those still ask.
+  it.each([
+    'pnpm test > $S/a-$1.log extra',
+    'pnpm test > "$S/a" -$1.log',
+    'pnpm test > $S/a-$1.log 2>&1 --force',
+    'pnpm test 3>&- $S/a-$1.log',
+    'pnpm test >& -$S/a-$1.log',
+    'pnpm test <& -$S/a-$1.log',
+    'pnpm test >& \\\n-$S/a-$1.log',
+    'pnpm test >& -1<(cat)/x',
+    'pnpm test > $x\\\n extra',
+    'pnpm test > $x \\\n$y',
+    "true && bash -c 'pnpm test > $S/a-$1.log extra'",
+    'pnpm test > $x\\\n$y',
+    'pnpm test > a<(cat)',
+  ])('still asks for %j', async command => {
+    expect((await scanShell(command, proj, [proj]))?.argumentsAfterRedirect).toBe(true);
+    const result = await held(command);
+    expect(result.auto).toBe(true);
+    expect(result.full).toBe(true);
+  });
+
+  // A split target is joined only when every part is of a kind read as one word.
+  it.each([
+    "pnpm test > $S/x$$'y'",
+    'pnpm test > [ {$$',
+    'pnpm test > $S/x$${a}',
+    'pnpm test > $S/a-$1-$${a}',
+    'pnpm test > $S/a-$1.$${a}',
+    'pnpm test > $S/b$1$',
+    'pnpm test > $S/a-$1> $a-$b.log',
+    'pnpm test > $S/a-$12> $a-$b.log',
+    'pnpm test > a$x$1>> $a-$b.log',
+    "pnpm test > $S/a-$1$\\\n'y'",
+    "pnpm test > $S/b$1$''",
+    'pnpm test > "&x"`echo a`"b"',
+    'pnpm test > $S/a-$1$"b"',
+    'pnpm test > $S/b$1$""',
+    'pnpm test > $S/a-$((1))-$1.log',
+    'pnpm test > $S/a-{1..2}-$1.log',
+    'pnpm test > $S/a-${x:-b c}-$1.log',
+  ])('holds split target %#', async command => {
+    expect((await scanShell(command, proj, [proj]))?.argumentsAfterRedirect).toBe(true);
+    const result = await held(command);
+    expect(result.floor).toBe('ask');
+    expect(result.stops).toContain('redirect-arguments');
+  });
+
+  it.each([
+    'pnpm test > $a-$b.log',
+    'pnpm test > $dir/$name.json',
+    'pnpm test > `echo a`/$b-$1.log',
+    'pnpm test > ${a}/$b-$1.log',
+  ])('does not ask for extra arguments for %j', async command => {
+    expect((await held(command)).stops).not.toContain('redirect-arguments');
+  });
+
+  it.each(['src`echo x`$z', 'src$(echo x)-$1/out'])(
+    'reads the whole word as the write target, not its first node (%#)',
+    async target => {
+      const command = `echo k > ${target}`;
+      expect((await scanShell(command, proj, [proj]))?.writes).not.toContain(join(proj, 'src'));
+      expect((await held(command)).auto).toBe(true);
+    }
+  );
+
+  // Costs are asserted as parser calls, not time, so a slow machine cannot fail them.
+  it('checks for cut words once however many split targets a source has', async () => {
+    const lines = Array.from({ length: 80 }, () => 'a > $a-$b.log 2>e').join('\n');
+    const searches = vi.spyOn(Node.prototype, 'descendantsOfType');
+    const scan = await scanShell(`${lines}\npnpm test > a$x$1>> $a-$b.log`, proj, [proj], 60_000);
+    expect(searches.mock.calls.filter(([type]) => type === 'file_descriptor')).toHaveLength(1);
+    expect(scan?.argumentsAfterRedirect).toBe(true);
+    searches.mockRestore();
+  });
+
+  it('reads each nested redirect once and does not walk up the tree for each command', async () => {
+    const levels = 100;
+    let command = 'a';
+    for (let level = 0; level < levels; level++) command = `a > $v-$1$(${command})`;
+    const reads = vi.spyOn(Node.prototype, 'childrenForFieldName');
+    const climbs = vi.spyOn(Node.prototype, 'parent', 'get');
+    const scan = await scanShell(command, proj, [proj], 60_000);
+    expect(reads.mock.calls.length).toBeLessThan(levels * 3);
+    expect(climbs.mock.calls.length).toBeLessThan(levels * 20);
+    expect(scan).not.toBeNull();
+    expect(scan?.argumentsAfterRedirect).toBeUndefined();
+    reads.mockRestore();
+    climbs.mockRestore();
+  });
+
+  // Reading split targets together costs more the longer the source, so it stops at a fixed length.
+  it('reads split targets one parsed node at a time in a source past the length bound', async () => {
+    const short = 'pnpm test > $a-$b.log';
+    expect((await scanShell(short, proj, [proj]))?.argumentsAfterRedirect).toBeUndefined();
+    const long = `echo ${'k'.repeat(2048)}\n${short}`;
+    expect((await scanShell(long, proj, [proj]))?.argumentsAfterRedirect).toBe(true);
+  });
+
+  it('walks each nested brace target a fixed number of times past the length bound', async () => {
+    const levels = 200;
+    let command = 'a';
+    for (let level = 0; level < levels; level++) command = `a > {x,y}$1$(${command})`;
+    const walks = vi.spyOn(Node.prototype, 'children', 'get');
+    const searches = vi.spyOn(Node.prototype, 'descendantsOfType');
+    const scan = await scanShell(command, proj, [proj], 60_000);
+    expect(walks.mock.calls.length).toBeLessThan(levels * 100);
+    expect(searches.mock.calls.filter(([type]) => type === 'raw_string').length).toBeLessThan(levels / 10);
+    expect(scan?.argumentsAfterRedirect).toBe(true);
+    walks.mockRestore();
+    searches.mockRestore();
   });
 });
