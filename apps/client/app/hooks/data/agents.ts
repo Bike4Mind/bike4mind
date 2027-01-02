@@ -24,6 +24,9 @@ export const useGetAgents = (enabled: boolean = true) => {
   });
 };
 
+// Agents already reported as lost in this page load, so a refetch or remount stays quiet.
+const reportedLostAgents = new Set<string>();
+
 export const useGetSessionAgents = (sessionId: string | null) => {
   const pendingOptimisticId = useSessionLayout(s => s.pendingOptimisticId);
   // Suppress the network request while the session is in the optimistic
@@ -48,10 +51,20 @@ export const useGetSessionAgents = (sessionId: string | null) => {
       const { agents, unavailableAgentIds = [] } = response.data;
       // Listed before and still attached but no longer usable: lost, not detached.
       const previous = queryClient.getQueryData<IAgent[]>(['session-agents', sessionId]) ?? [];
+      const fallback = agents.length === 0 ? ' Replies now use the default assistant.' : '';
+      const lostKey = (agentId: string) => `${sessionId}:${agentId}`;
       for (const agent of previous.filter(a => unavailableAgentIds.includes(a.id))) {
-        const fallback = agents.length === 0 ? ' Replies now use the default assistant.' : '';
+        reportedLostAgents.add(lostKey(agent.id));
         toast.info(`${agent.name} is no longer available to you.${fallback}`, {
           id: `agent-unavailable-${sessionId}-${agent.id}`,
+        });
+      }
+      // Lost before this page loaded: the response carries ids only, so there is no name to show.
+      const unnamed = unavailableAgentIds.map(lostKey).filter(key => !reportedLostAgents.has(key));
+      if (unnamed.length > 0) {
+        unnamed.forEach(key => reportedLostAgents.add(key));
+        toast.info(`An agent in this notebook is no longer available to you.${fallback}`, {
+          id: `agent-unavailable-${sessionId}`,
         });
       }
       return agents;

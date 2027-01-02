@@ -18,9 +18,9 @@ const reply = (agents: unknown[], unavailableAgentIds: string[] = []) => ({
   data: { agents, unavailableAgentIds },
 });
 
-function setup() {
+function setup(sessionId = 'session-1') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return renderHook(() => useGetSessionAgents('session-1'), {
+  return renderHook(() => useGetSessionAgents(sessionId), {
     wrapper: ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     ),
@@ -75,9 +75,9 @@ describe('useGetSessionAgents - an attached agent stops being available', () => 
     expect(h.info.mock.calls[0][0]).toBe('Alpha is no longer available to you.');
   });
 
-  it('stays quiet on first load, on a detach and on a failed request', async () => {
+  it('stays quiet on a first load with nothing lost, on a detach and on a failed request', async () => {
     h.get
-      .mockResolvedValueOnce(reply([alpha], ['a9']))
+      .mockResolvedValueOnce(reply([alpha]))
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValue(reply([]));
     const { result } = setup();
@@ -87,5 +87,50 @@ describe('useGetSessionAgents - an attached agent stops being available', () => 
     await act(() => result.current.refetch());
 
     expect(h.info).not.toHaveBeenCalled();
+  });
+
+  it('gives one unnamed notice for agents lost before the page loaded', async () => {
+    h.get.mockResolvedValue(reply([], ['a8', 'a9']));
+    const { result } = setup('fresh-all-lost');
+    await waitFor(() => expect(result.current.data).toHaveLength(0));
+
+    expect(h.info.mock.calls.map(call => call[0])).toEqual([
+      'An agent in this notebook is no longer available to you. Replies now use the default assistant.',
+    ]);
+  });
+
+  it('leaves the default assistant out of the unnamed notice while another agent remains', async () => {
+    h.get.mockResolvedValue(reply([beta], ['a9']));
+    const { result } = setup('fresh-one-left');
+    await waitFor(() => expect(result.current.data).toHaveLength(1));
+
+    expect(h.info.mock.calls.map(call => call[0])).toEqual([
+      'An agent in this notebook is no longer available to you.',
+    ]);
+  });
+
+  it('does not repeat the unnamed notice on a refetch or a remount with an empty cache', async () => {
+    h.get.mockResolvedValue(reply([beta], ['a9']));
+    const first = setup('fresh-repeat');
+    await waitFor(() => expect(first.result.current.data).toHaveLength(1));
+    await act(() => first.result.current.refetch());
+    first.unmount();
+    const second = setup('fresh-repeat');
+    await waitFor(() => expect(second.result.current.data).toHaveLength(1));
+
+    expect(h.info).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not add an unnamed notice after the named one', async () => {
+    h.get.mockResolvedValueOnce(reply([alpha, beta])).mockResolvedValue(reply([beta], ['a1']));
+    const first = setup('named-first');
+    await waitFor(() => expect(first.result.current.data).toHaveLength(2));
+    await act(() => first.result.current.refetch());
+    await act(() => first.result.current.refetch());
+    first.unmount();
+    const second = setup('named-first');
+    await waitFor(() => expect(second.result.current.data).toHaveLength(1));
+
+    expect(h.info.mock.calls.map(call => call[0])).toEqual(['Alpha is no longer available to you.']);
   });
 });

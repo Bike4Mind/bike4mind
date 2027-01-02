@@ -1078,3 +1078,33 @@ describe('MessageContent - free model try', () => {
     expect(shown()).toBe(false);
   });
 });
+
+describe('MessageContent - Context item', () => {
+  const owned = { id: 'session-1', userId: 'user-1', users: [], groups: [] };
+  const offered = () => {
+    fireEvent.click(screen.getByTestId('message-actions-menu-btn'));
+    return screen.queryByTestId('message-context-breakdown-btn') !== null;
+  };
+  afterEach(() => {
+    mocks.sourceSession = undefined;
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a notebook', owned],
+    ['a brand-new notebook the server has not saved yet', { ...owned, id: 'optimistic-session-1' }],
+  ])('is offered to the owner of %s', (_label, session) => {
+    mocks.sourceSession = session;
+    renderMessageContent();
+    expect(offered()).toBe(true);
+  });
+
+  it.each<[string, Record<string, unknown> | undefined, boolean]>([
+    ['an editor', { ...owned, userId: 'user-2', users: [{ userId: 'user-1', permissions: ['update'] }] }, false],
+    ['a viewer', { ...owned, userId: 'user-2' }, true],
+    ['anyone before the notebook has loaded', undefined, false],
+  ])('is not offered to %s', (_label, session, readOnly) => {
+    mocks.sourceSession = session;
+    renderMessageContent(messageData, undefined, { readOnly });
+    expect(offered()).toBe(false);
+  });
+});

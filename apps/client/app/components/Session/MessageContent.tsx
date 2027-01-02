@@ -212,9 +212,9 @@ const MessageContent: React.FC<ContentProps> = memo(
     const { data: lockedModels } = useLockedModels();
     const forkSession = useForkSession();
     const { data: sourceSession } = useGetSession(sessionId);
+    const ownsSession = !!sourceSession && sourceSession.userId === currentUser?.id;
     const ownsPrivateSession =
-      !!sourceSession &&
-      sourceSession.userId === currentUser?.id &&
+      ownsSession &&
       !sourceSession.users?.length &&
       !sourceSession.groups?.length &&
       !sourceSession.isGlobalRead &&
@@ -312,7 +312,8 @@ const MessageContent: React.FC<ContentProps> = memo(
     const navigate = useNavigate();
     const openPromptMetaInspector = usePromptMetaInspector(state => state.setPromptMeta);
     const { settings: userSettings } = useUserSettings();
-    const contextBreakdownAvailable = !!messageData.id && userSettings.contextTelemetryLevel !== 'none';
+    // The breakdown route answers only the notebook's owner; editors are refused too.
+    const contextBreakdownAvailable = ownsSession && !!messageData.id && userSettings.contextTelemetryLevel !== 'none';
     const triggerEdit = useMessageEditMode(s => s.triggerEdit);
     const readOnly = useSessionReadOnly();
     const exportActionsDisabled = useSessionExportActionsDisabled();

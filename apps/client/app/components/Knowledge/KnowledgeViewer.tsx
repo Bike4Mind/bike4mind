@@ -541,7 +541,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   const exportActionsDisabled = useSessionExportActionsDisabled();
   const contentRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
-  const { selectedTabIndex, showLineNumbers } = useKnowledgeViewer();
+  const { selectedTabIndex: storedTabIndex, showLineNumbers } = useKnowledgeViewer();
   const layout = useSessionLayout(s => s.layout);
   const layoutRestoredOnLoad = useSessionLayout(s => s.layoutRestoredOnLoad);
   const [markdownDownload, setMarkdownDownload] = useState<{ fileUrl: string; content: string }>();
@@ -942,6 +942,10 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     previewFile,
     latestArtifact?.artifact.id,
   ]);
+
+  // The stored index outlives a notebook switch. Clamped on read, not reset, so a list that is still
+  // loading cannot discard the user's choice.
+  const selectedTabIndex = storedTabIndex < knowledgeItems.length ? storedTabIndex : 0;
 
   // Content safe to trust on a session-change render: the workbench store is a per-session map
   // and the message-file react-query key includes the session id (session-keyed), while system

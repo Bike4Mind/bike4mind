@@ -93,17 +93,28 @@ export function useStreamingQueryUpdates(params: {
         // Replace the optimistic quest
         replaceQueryData(queryClient, cacheKey, replaceId, questForUpdate);
       }
+      const held = stream.previousQuest?.id === quest.id ? stream.previousQuest : undefined;
+      const heldPrompt = quest.prompt ?? held?.prompt;
       // A frame without content (contentOmitted) must not forget the text the next one is compared with.
-      stream.previousQuest = quest.replies ? quest : { ...quest, replies: stream.previousQuest?.replies };
+      stream.previousQuest = {
+        ...quest,
+        replies: quest.replies ?? stream.previousQuest?.replies,
+        prompt: heldPrompt,
+      };
 
       // If completed, update immediately and clear any pending updates
       if (isComplete) {
         stream.lastUpdate = now;
         stream.previousQuest = null;
 
-        // Update or create the quest if not found
-        updateSingleQueryDataFast(queryClient, ['quests', 'session', quest.sessionId], 'write', questForUpdate, {
-          keysAllowedToCreate: [['quests', 'session', quest.sessionId]],
+        // Final frames omit the prompt, and the chat list hides a row without one. A tab that did not
+        // send has no row to merge into, so give it the held prompt, or leave the streamed copy showing.
+        const hasPrompt = typeof heldPrompt === 'string';
+        const finishedRow = { ...questForUpdate };
+        if (hasPrompt) finishedRow.prompt = heldPrompt;
+        if (!finishedRow.replies && held?.replies) finishedRow.replies = held.replies;
+        updateSingleQueryDataFast(queryClient, ['quests', 'session', quest.sessionId], 'write', finishedRow, {
+          keysAllowedToCreate: hasPrompt ? [['quests', 'session', quest.sessionId]] : [],
         });
 
         // Also update individual quest cache for SubQuestCard polling
