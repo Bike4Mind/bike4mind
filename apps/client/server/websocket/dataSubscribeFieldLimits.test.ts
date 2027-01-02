@@ -57,6 +57,7 @@ describe('resolveFieldLimits', () => {
       'promptMeta.functionCalls.returnValue': false,
       'promptMeta.functionCalls.error': false,
       'promptMeta.citables.metadata.fullContext': false,
+      'promptMeta.context.attachedFiles.name': false,
       pendingAction: false,
       callback: false,
       embedding: false,
@@ -79,6 +80,12 @@ describe('resolveFieldLimits', () => {
     expect(resolveFieldLimits('quests', opts())).toMatchObject({
       'promptMeta.citables.metadata.fullContext': false,
     });
+  });
+
+  it('excludes attached file names for a non-owner only', () => {
+    const path = 'promptMeta.context.attachedFiles.name';
+    expect(resolveFieldLimits('quests', opts())).toMatchObject({ [path]: false });
+    expect(resolveFieldLimits('quests', opts({ isQuestOwner: true }))).not.toHaveProperty([path]);
   });
 
   it('derives the quest exclusions from the shared owner-only path list', () => {
@@ -276,6 +283,7 @@ describe('resolveFieldLimits', () => {
       'promptMeta.functionCalls.returnValue': false,
       'promptMeta.functionCalls.error': false,
       'promptMeta.citables.metadata.fullContext': false,
+      'promptMeta.context.attachedFiles.name': false,
       pendingAction: false,
       callback: false,
       embedding: false,

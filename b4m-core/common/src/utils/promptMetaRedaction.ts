@@ -60,6 +60,7 @@ type RedactableCitable = { metadata?: Record<string, unknown> | null } | null | 
 type RedactablePromptMeta = {
   functionCalls?: RedactableFunctionCall[] | null;
   citables?: RedactableCitable[] | null;
+  context?: { attachedFiles?: object[] | null } | null;
 };
 
 /**
@@ -82,15 +83,19 @@ type RedactablePromptMeta = {
  */
 const OWNER_ONLY_CITABLE_METADATA_FIELDS = ['fullContext'] as const;
 
+/** `context.attachedFiles[]` fields for the owner only; type and size stay so counts and breakdowns work. */
+const OWNER_ONLY_ATTACHED_FILE_FIELDS = ['name'] as const;
+
 /**
  * The same owner-only policy expressed as Mongo projection paths, for the WS data-subscribe branch
  * that has to enforce it at query level rather than by redacting documents it already holds
- * (apps/client/server/websocket/dataSubscribeFieldLimits.ts). Derived from the two field lists
+ * (apps/client/server/websocket/dataSubscribeFieldLimits.ts). Derived from the field lists
  * above so a new owner-only field cannot close the REST boundary and leave the socket one open.
  */
 export const OWNER_ONLY_PROMPT_META_PROJECTION_PATHS: readonly string[] = [
   ...OWNER_ONLY_FUNCTION_CALL_FIELDS.map(field => `promptMeta.functionCalls.${field}`),
   ...OWNER_ONLY_CITABLE_METADATA_FIELDS.map(field => `promptMeta.citables.metadata.${field}`),
+  ...OWNER_ONLY_ATTACHED_FILE_FIELDS.map(field => `promptMeta.context.attachedFiles.${field}`),
 ];
 
 /**
@@ -120,9 +125,23 @@ function redactCitablesForViewer<T extends RedactableCitable>(citables: T[]): T[
   return redactedAny ? out : citables;
 }
 
+/** Same contract as {@link redactCitablesForViewer}: never mutates, returns the input when nothing matched. */
+function redactAttachedFilesForViewer<T extends object>(files: T[]): T[] {
+  let redactedAny = false;
+  const out = files.map(file => {
+    if (!file || !OWNER_ONLY_ATTACHED_FILE_FIELDS.some(field => field in file)) return file;
+    redactedAny = true;
+    const redacted = { ...file } as Record<string, unknown>;
+    for (const field of OWNER_ONLY_ATTACHED_FILE_FIELDS) delete redacted[field];
+    return redacted as T;
+  });
+  return redactedAny ? out : files;
+}
+
 /**
  * The one place a whole `promptMeta` is redacted for a non-owner viewer: the owner sees it whole,
- * everyone else loses `functionCalls[].returnValue`/`.error` and `citables[].metadata.fullContext`.
+ * everyone else loses `functionCalls[].returnValue`/`.error`, `citables[].metadata.fullContext` and
+ * `context.attachedFiles[].name`.
  * This is the shape every quest-returning route needs - inherit it here rather than re-deriving
  * the per-field handling at the next route.
  *
@@ -137,12 +156,15 @@ export function redactPromptMetaForViewer<T extends RedactablePromptMeta>(
   // Falls back to the input (not `undefined`) so a null/absent citables still compares equal to
   // itself below and keeps the documented same-reference return.
   const citables = promptMeta.citables ? redactCitablesForViewer(promptMeta.citables) : promptMeta.citables;
-  // functionCalls always copies when present, so its mere presence is a change; citables only
-  // counts as one when a chip actually lost a field.
-  if (!promptMeta.functionCalls && citables === promptMeta.citables) return promptMeta;
+  const files = promptMeta.context?.attachedFiles;
+  const attachedFiles = files ? redactAttachedFilesForViewer(files) : files;
+  // functionCalls always copies when present, so its mere presence is a change; citables and
+  // attachedFiles only count as one when an entry actually lost a field.
+  if (!promptMeta.functionCalls && citables === promptMeta.citables && attachedFiles === files) return promptMeta;
   return {
     ...promptMeta,
     ...(promptMeta.functionCalls ? { functionCalls: redactFunctionCallsForViewer(promptMeta.functionCalls) } : {}),
     ...(citables ? { citables } : {}),
+    ...(attachedFiles !== files ? { context: { ...promptMeta.context, attachedFiles } } : {}),
   };
 }

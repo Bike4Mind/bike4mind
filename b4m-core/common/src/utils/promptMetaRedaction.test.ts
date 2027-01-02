@@ -195,3 +195,50 @@ describe('redactPromptMetaForViewer: citable passage text', () => {
     expect(out?.citables?.[0]?.metadata?.fullContext).toBeUndefined();
   });
 });
+
+describe('redactPromptMetaForViewer: attached file names', () => {
+  const withFiles = () => ({
+    model: { name: 'gpt-4' },
+    context: {
+      messageHistoryLength: 3,
+      attachedFiles: [
+        { name: 'report.pdf', type: 'application/pdf', size: 10 },
+        { name: 'notes.txt', type: 'text/plain', size: 20 },
+      ],
+    },
+  });
+
+  it('drops name for a non-owner and keeps every other field', () => {
+    const out = redactPromptMetaForViewer(withFiles(), false);
+
+    expect(out?.context).toStrictEqual({
+      messageHistoryLength: 3,
+      attachedFiles: [
+        { type: 'application/pdf', size: 10 },
+        { type: 'text/plain', size: 20 },
+      ],
+    });
+    expect(out?.model).toEqual({ name: 'gpt-4' });
+  });
+
+  it('returns the SAME reference to the owner', () => {
+    const owned = withFiles();
+    expect(redactPromptMetaForViewer(owned, true)).toBe(owned);
+  });
+
+  it('does not mutate the input', () => {
+    const input = withFiles();
+    redactPromptMetaForViewer(input, false);
+    expect(input).toStrictEqual(withFiles());
+  });
+
+  it('returns the SAME reference when no attached file has a name', () => {
+    const unnamed = { context: { attachedFiles: [{ type: 'text/plain', size: 20 }] } };
+    const empty = { context: { attachedFiles: [] } };
+    const none = { context: { messageHistoryLength: 1 } };
+
+    for (const promptMeta of [unnamed, empty, none]) {
+      expect(redactPromptMetaForViewer(promptMeta, false)).toBe(promptMeta);
+    }
+  });
+});

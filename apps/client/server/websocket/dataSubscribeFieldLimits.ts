@@ -18,11 +18,12 @@ import {
 /**
  * Per-collection Mongo projection exclusions for the WS data-subscribe handler.
  *
- * quests: a quest's promptMeta can hold verbatim owner-corpus text - functionCalls[].returnValue
- * (tool output, file contents) and citables[].metadata.fullContext (the retrieved passage behind a
- * citation chip). The excluded paths come from OWNER_ONLY_PROMPT_META_PROJECTION_PATHS in
- * @bike4mind/common, the same lists redactPromptMetaForViewer enforces on the REST paths, so the
- * next owner-only promptMeta field cannot close one transport and leave the other open.
+ * quests: a quest's promptMeta holds owner-only fields - functionCalls[].returnValue (tool output,
+ * file contents), citables[].metadata.fullContext (the retrieved passage behind a citation chip)
+ * and context.attachedFiles[].name. The excluded paths come from
+ * OWNER_ONLY_PROMPT_META_PROJECTION_PATHS in @bike4mind/common, the same lists
+ * redactPromptMetaForViewer enforces on the REST paths, so the next owner-only promptMeta field
+ * cannot close one transport and leave the other open.
  * This subscription's scope is broader than the sharing-based read check elsewhere (it admits
  * any isGlobalRead session via accessibleBy), so it is stripped at the query-projection level
  * here rather than trusting every future subscriber to redact it themselves. OWNER_ONLY_CHAT_MESSAGE_FIELDS
