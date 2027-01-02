@@ -782,6 +782,7 @@ describe('models blocked for free API use', () => {
   const blocked = 'claude-fable-5-2';
   const catalog = [text(blocked), text('claude-haiku-5-5'), text('claude-opus-5')];
   const viaKey: FreeTierCall = { feature: 'chat', viaApiKey: true };
+  const viaSession: FreeTierCall = { feature: 'chat', viaApiKey: false, directApi: true };
   const openings = {
     'the allowlist': { listed: [blocked, 'claude-haiku-5-5'] },
     'open text models': { listed: ['claude-haiku-5-5'], textModelsOpen: true },
@@ -824,6 +825,26 @@ describe('models blocked for free API use', () => {
       await expect(admission.admits('claude-haiku-5-5')).resolves.toBe(true);
     });
 
+    it('refuses it to a signed-in completions call and leaves the other models open', async () => {
+      const admission = admissionFor(opening, { call: viaSession });
+      const error = await admission.assert(blocked).catch(e => e);
+      expect(error).toBeInstanceOf(ForbiddenError);
+      expect(error.message).toBe(
+        `Model "${blocked}" is not available to free accounts through the completions API, which the CLI and the Desktop app use. You can still use it in web chat. Buy any credits or upgrade your plan to use it here, or choose another model.`
+      );
+      expect(error.additionalInfo).toEqual({
+        errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
+        reason: 'api_key_model_requires_subscription',
+      });
+      await expect(admission.admits('claude-haiku-5-5')).resolves.toBe(true);
+    });
+
+    it('gives a key call to the completions endpoint the key message', async () => {
+      await expect(admissionFor(opening, { call: { ...viaKey, directApi: true } }).assert(blocked)).rejects.toThrow(
+        'through the API'
+      );
+    });
+
     it('admits it in web chat', async () => {
       await expect(
         admissionFor(opening, { call: { feature: 'chat', viaApiKey: false } }).admits(blocked)
@@ -835,8 +856,9 @@ describe('models blocked for free API use', () => {
       ['a paid account', { keys: [PAID_PLAN_ENTITLEMENT_KEY] }],
       ['an admin', { user: { isAdmin: true } }],
       ['a developer', { user: { tags: ['Developer'] } }],
-    ])('admits it for %s with an API key', async (_who, input) => {
+    ])('admits it for %s with an API key or signed in', async (_who, input) => {
       await expect(admissionFor(opening, input).admits(blocked)).resolves.toBe(true);
+      await expect(admissionFor(opening, { ...input, call: viaSession }).admits(blocked)).resolves.toBe(true);
     });
   });
 
@@ -844,6 +866,21 @@ describe('models blocked for free API use', () => {
     await expect(admissionFor({ listed: ['claude-haiku-5-5'] }).assert(blocked)).rejects.toMatchObject({
       additionalInfo: { reason: 'api_key_model_requires_subscription' },
     });
+  });
+
+  it('does not point a signed-in call at web chat for a model that is closed there too', async () => {
+    const error = await admissionFor({ listed: ['claude-haiku-5-5'] }, { call: viaSession })
+      .assert(blocked)
+      .catch(e => e);
+    expect(error).toBeInstanceOf(ForbiddenError);
+    expect(error.message).not.toContain('web chat');
+    expect(error.additionalInfo).toEqual({ errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE });
+  });
+
+  it('does not apply the no-API-key rule of the feature to a signed-in call', async () => {
+    const opening = { listed: ['claude-haiku-5-5'], featureRules: { chat: { allowApiKey: false } } };
+    await expect(admissionFor(opening, { call: viaSession }).admits('claude-haiku-5-5')).resolves.toBe(true);
+    await expect(admissionFor(opening).admits('claude-haiku-5-5')).resolves.toBe(false);
   });
 
   it('keeps the feature refusal when the feature takes no API key calls at all', async () => {
@@ -892,9 +929,17 @@ describe('models blocked for free API use', () => {
 
   it('locks the model in lists for API callers only', () => {
     const allowed = Object.assign(new Set<string>(), { textModelsOpen: true, apiBlockedModels: ['claude-fable-*'] });
-    expect(isFreeTierListedModel(text(blocked), allowed, true)).toBe(false);
-    expect(isFreeTierListedModel(text(blocked), allowed, false)).toBe(true);
+    expect(isFreeTierListedModel(text(blocked), allowed, { viaApiKey: true })).toBe(false);
+    expect(isFreeTierListedModel(text(blocked), allowed, { directApi: true })).toBe(false);
+    expect(isFreeTierListedModel(text(blocked), allowed, { viaApiKey: false, directApi: false })).toBe(true);
     expect(isFreeTierListedModel(text(blocked), allowed)).toBe(true);
+  });
+
+  it('locks a listed image model for key callers, not for a signed-in client', () => {
+    const image = text('claude-fable-image', { type: 'image' });
+    const allowed = Object.assign(new Set([image.id]), { apiBlockedModels: ['claude-fable-*'] });
+    expect(isFreeTierListedModel(image, allowed, { viaApiKey: true })).toBe(false);
+    expect(isFreeTierListedModel(image, allowed, { directApi: true })).toBe(true);
   });
 
   describe('loading', () => {

@@ -288,24 +288,26 @@ describe('getCallerModelList free-tier gate', () => {
     expect(mocks.getAvailableModels).not.toHaveBeenCalled();
   });
 
-  it('locks a model blocked for free API use for API callers only', async () => {
+  it('locks a model blocked for free API use for key callers and completions clients only', async () => {
     mocks.loadFreeTierAllowedModels.mockResolvedValue(
       Object.assign(new Set(['priced', 'free']), { apiBlockedModels: ['pri*'] })
     );
-    const listFor = async (viaApiKey: boolean) => {
-      const { models, lockedModels } = await getCallerModelList(makeUser(), { log: vi.fn() }, { viaApiKey });
+    const listFor = async (call: { viaApiKey?: boolean; directApi?: boolean }) => {
+      const { models, lockedModels } = await getCallerModelList(makeUser(), { log: vi.fn() }, call);
       return { offered: models.map(model => model.id), locked: lockedModels.map(model => [model.id, model.access]) };
     };
 
     const paidOnly = { locked: true, reason: 'requires_paid_plan' };
-    expect(await listFor(false)).toEqual({ offered: ['priced', 'free'], locked: [['image-model', paidOnly]] });
-    expect(await listFor(true)).toEqual({
-      offered: ['free'],
-      locked: [
-        ['priced', paidOnly],
-        ['image-model', paidOnly],
-      ],
-    });
+    expect(await listFor({})).toEqual({ offered: ['priced', 'free'], locked: [['image-model', paidOnly]] });
+    for (const call of [{ viaApiKey: true }, { directApi: true }]) {
+      expect(await listFor(call)).toEqual({
+        offered: ['free'],
+        locked: [
+          ['priced', paidOnly],
+          ['image-model', paidOnly],
+        ],
+      });
+    }
   });
 
   it('leaves disabled and retired models out of lockedModels, since no upgrade unlocks them', async () => {

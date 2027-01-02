@@ -6,7 +6,7 @@
  * v1 additionally drops disabled ones. Only this route serves `lockedModels` (see ModelInfo.access).
  */
 
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, isOAuthDeviceClientId } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
 import { apiKeyBillingOrgId } from '@server/billing/apiKeyBillingOrg';
@@ -22,6 +22,8 @@ const handler = baseApi({
   const payload = await getCallerModelList(req.user ?? null, req.logger, {
     organizationId,
     viaApiKey: Boolean(req.apiKeyInfo),
+    // The CLI, Desktop and host send their chats to the completions endpoint; read from the stored session.
+    directApi: isOAuthDeviceClientId(req.user?.clientId),
   });
   return res.status(200).json(payload);
 });

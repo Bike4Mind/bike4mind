@@ -11,12 +11,22 @@ import {
   OAUTH_IDENTITY_SCOPES,
   clientIdFromAuthorizeRedirect,
   isOAuthClientIdShape,
+  isOAuthDeviceClientId,
   isOAuthSourceTag,
   nonOptInScopes,
   oauthClientDisplayName,
   oauthClientSourceSlug,
 } from './oauthClients';
 import { ApiKeyScope, EXCHANGE_KEY_COMBINABLE_CONFINED_SCOPES } from '../types/entities/UserApiKeyTypes';
+
+describe('isOAuthDeviceClientId', () => {
+  it('accepts the device-flow clients only', () => {
+    expect(OAUTH_DEVICE_CLIENT_IDS.every(isOAuthDeviceClientId)).toBe(true);
+    for (const other of ['b4m-desktop-web-session', 'b4m-ios-app', '', null, undefined]) {
+      expect(isOAuthDeviceClientId(other)).toBe(false);
+    }
+  });
+});
 
 describe('oauthClientDisplayName', () => {
   it('names every allowlisted client', () => {

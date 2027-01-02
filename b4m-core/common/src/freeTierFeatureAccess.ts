@@ -133,8 +133,13 @@ export function readStoredFreeTierFeatureAccess(stored: unknown): {
 /** Model ids open to free accounts. `textModelsOpen` also opens every model the catalog reports as text. */
 export type FreeTierModelSet = ReadonlySet<string> & { readonly textModelsOpen?: boolean };
 
-/** What a free-tier check is for. Derive `viaApiKey` from the server's own auth result, never from request input. */
-export type FreeTierCall = { feature?: FreeTierFeature; viaApiKey?: boolean };
+/**
+ * What a free-tier check is for. Derive `viaApiKey` from the server's own auth result, never from request input.
+ * `directApi` marks a call made through the completions endpoint, whatever credential it carries: the blocked-model
+ * list applies to it as to an API key call, while the rules about keys themselves (`allowApiKey`) do not. The server
+ * sets it by entry point or by the client its session was issued to.
+ */
+export type FreeTierCall = { feature?: FreeTierFeature; viaApiKey?: boolean; directApi?: boolean };
 
 /** Admission context for work an API key started that later runs without that key. */
 export const ApiKeyModelAdmissionSchema = z.object({ adminRoleWithheld: z.boolean() });

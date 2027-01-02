@@ -680,11 +680,11 @@ describe('resolveHeadlessModel', () => {
     expect(() => resolveHeadlessModel([model('hosted')], config, listed)).toThrow(/local:srv-abc:qwen-small/);
   });
 
-  it('falls back silently, as before, without an Ollama host', () => {
+  it('falls back with a warning without an Ollama host', () => {
     const none = { ollamaHost: null, ollamaListingFailed: false };
     expect(resolveHeadlessModel([model('a')], { defaultModel: 'gone' }, none)).toEqual({
       modelInfo: model('a'),
-      warning: null,
+      warning: 'Model "gone" is not available; using "a".',
     });
   });
 });

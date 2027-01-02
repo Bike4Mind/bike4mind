@@ -545,8 +545,19 @@ describe('API key signal of the completion', () => {
     const res = await post();
     await res.text();
     expect(mockExecuteCompletion).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ viaApiKey: true, apiKeyInfo })
+      expect.objectContaining({ viaApiKey: true, directApi: true, apiKeyInfo })
     );
+  });
+
+  it('marks a signed-in call as an API call without a key, whatever client it names', async () => {
+    mockResolveContractAuth.mockResolvedValue({ method: 'jwt', userId: 'u1', user: {} });
+    for (const headers of [{}, { 'user-agent': 'b4m-desktop/0.1.0' }, { 'user-agent': 'Mozilla/5.0' }]) {
+      mockExecuteCompletion.mockClear();
+      await (await postAs(headers)).text();
+      expect(mockExecuteCompletion).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ viaApiKey: false, directApi: true })
+      );
+    }
   });
 });
 

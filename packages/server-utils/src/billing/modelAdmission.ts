@@ -57,7 +57,7 @@ export async function createModelAdmission(
     enforceCredits,
     freeTierAllowedModels,
     grantedModelId: opts.grantedModelId,
-    call: { feature: opts.feature, viaApiKey: opts.viaApiKey },
+    call: { feature: opts.feature, viaApiKey: opts.viaApiKey, directApi: opts.directApi },
     featureAdminRoleWithheld: opts.featureAdminRoleWithheld,
     orgModelPolicy: systemModel
       ? null

@@ -202,6 +202,12 @@ describe('executeCompletion model admission', () => {
       ['no key', {}, true],
       ['a key', { apiKeyInfo: { keyId: 'k1', keyName: 'key' } }, false],
       ['a key whose record is gone', { viaApiKey: true }, false],
+      ['a session on the completions route', { directApi: true }, false],
+      [
+        'a paid session on the completions route',
+        { directApi: true, getEntitlements: async () => ['base', 'plan:paid'] },
+        true,
+      ],
     ])('applies the API block list to a call with %s', async (_label, auth, admitted) => {
       gate.loadFreeTierAllowedModels.mockResolvedValue(
         Object.assign(new Set(['gated-model']), { apiBlockedModels: ['gated-*'] })

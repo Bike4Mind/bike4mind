@@ -13,6 +13,10 @@ export const OAUTH_DEVICE_CLIENT_IDS = ['b4m-cli', 'b4m-desktop', 'b4m-host'] as
 
 export type OAuthDeviceClientId = (typeof OAUTH_DEVICE_CLIENT_IDS)[number];
 
+export function isOAuthDeviceClientId(value: unknown): value is OAuthDeviceClientId {
+  return (OAUTH_DEVICE_CLIENT_IDS as readonly unknown[]).includes(value);
+}
+
 /**
  * The headless remote host (apps/desktop/src/host). It signs in on its own machine with the
  * device flow, under its own id so a host session can be told apart from a Desktop app and

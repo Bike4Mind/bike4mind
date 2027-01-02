@@ -73,6 +73,8 @@ export type CallerModelListOptions = {
   organizationId?: string | null;
   /** Whether the request authenticated with an API key, which a feature's free-tier rule may refuse. */
   viaApiKey?: boolean;
+  /** Whether the caller's client chats through the completions endpoint (the device-flow clients). */
+  directApi?: boolean;
 };
 
 // Short floor for cross-tab / fresh page loads. The dominant repeat-open case is
@@ -149,7 +151,7 @@ async function holdsPaidPlan(user: IUserDocument): Promise<boolean> {
 async function withoutPaidOnlyModels(
   list: CatalogModelList,
   user: IUserDocument | null,
-  viaApiKey?: boolean
+  call: Pick<CallerModelListOptions, 'viaApiKey' | 'directApi'>
 ): Promise<CallerModelList> {
   const unfiltered = { ...list, lockedModels: [] };
   if (!user || isFreeTierExempt(user)) return unfiltered;
@@ -165,7 +167,7 @@ async function withoutPaidOnlyModels(
   const models: ModelInfo[] = [];
   const lockedModels: ModelInfo[] = [];
   for (const model of list.models) {
-    if (isFreeTierListedModel(model, allowedModels, viaApiKey)) models.push(model);
+    if (isFreeTierListedModel(model, allowedModels, call)) models.push(model);
     else if (!model.disabled && !isModelDeprecated(model)) lockedModels.push({ ...model, access: PAID_PLAN_LOCK });
   }
   const offeredIds = new Set<string>(models.map(model => model.id));
@@ -317,7 +319,7 @@ export async function getCallerModelList(
     getCachedCallerModelList(user?.id ?? null, logger),
     loadOrgModelPolicy(opts.organizationId),
   ]);
-  return withOrgPolicy(await withoutPaidOnlyModels(cached, user, opts.viaApiKey), policy);
+  return withOrgPolicy(await withoutPaidOnlyModels(cached, user, opts), policy);
 }
 
 async function getCachedCallerModelList(
