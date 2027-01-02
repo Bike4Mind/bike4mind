@@ -146,7 +146,7 @@ describe('NotebookPage when access ends while the notebook is open', () => {
     rerender(<NotebookPage />);
 
     expect(toastError).toHaveBeenCalledTimes(1);
-    expect(toastError).toHaveBeenCalledWith('You no longer have access to this notebook.');
+    expect(toastError).toHaveBeenCalledWith('This notebook is no longer available.');
     expect(updateSessionsQueryData).toHaveBeenCalledWith(queryClient, 'delete', loaded);
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/new' });
     await vi.waitFor(() =>

@@ -1,16 +1,18 @@
 import { renderHook, act } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { RefObject } from 'react';
+import { markDeleting, useDeletingSessions } from '@client/app/hooks/data/deletingSessions';
 import { useBulkActions } from './useBulkActions';
 
 // Module mocks
 
 const mockMutateAsync = vi.fn();
 const mockNavigate = vi.fn();
+const mockRemoveQueries = vi.fn();
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mockNavigate }));
 vi.mock('@tanstack/react-query', () => ({
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useQueryClient: () => ({ invalidateQueries: vi.fn(), removeQueries: mockRemoveQueries }),
 }));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSessionId: null }),
@@ -202,5 +204,29 @@ describe('useBulkActions - leaving a deleted notebook', () => {
     await act(() => result.current.handleDeleteConfirm());
 
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/new' });
+  });
+
+  it('forgets the deleted notebook only once the navigation has finished', async () => {
+    window.history.pushState({}, '', '/notebooks/session-1');
+    markDeleting(['session-1']);
+    let arrive = () => {};
+    mockNavigate.mockReturnValueOnce(new Promise<void>(resolve => (arrive = resolve)));
+    const { result } = renderHook(() => useBulkActions({ ...defaultArgs, selectableSessions: [{ id: 'session-1' }] }));
+    act(() => result.current.handleToggleItemSelection('session-1'));
+
+    let done = Promise.resolve();
+    await act(async () => {
+      done = result.current.handleDeleteConfirm();
+    });
+    expect(mockNavigate).toHaveBeenCalled();
+    expect(mockRemoveQueries).not.toHaveBeenCalled();
+    expect(useDeletingSessions.getState().ids.has('session-1')).toBe(true);
+
+    await act(async () => {
+      arrive();
+      await done;
+    });
+    expect(mockRemoveQueries).toHaveBeenCalledWith({ queryKey: ['sessions', 'session-1'], exact: true });
+    expect(useDeletingSessions.getState().ids.has('session-1')).toBe(false);
   });
 });

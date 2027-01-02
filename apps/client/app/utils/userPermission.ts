@@ -48,17 +48,6 @@ export const userCanReadDoc = (user: IUserDocument | null, doc: ShareableDocWith
   return false;
 };
 
-export const userCanDeleteDoc = (user: IUserDocument | null, doc: ShareableDocWithUserId | null): boolean => {
-  if (!user || !doc) return false;
-  if (user.id === doc.userId) return true;
-
-  if (holdsPermission(doc, user.id, Permission.delete)) {
-    return true;
-  }
-
-  return false;
-};
-
 /**
  * Show the conversation when the user can read the session OR authorized content is
  * present. The /chat query is read-gated server-side (findAccessibleById), so its

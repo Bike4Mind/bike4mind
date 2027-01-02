@@ -697,12 +697,14 @@ describe('CombinedNotebooks - bulk selection gate', () => {
   it('gates and counts only the visible selection, not a ghost one', () => {
     const own = makeSession('session-own');
     const ghost = { ...makeSession('session-ghost'), userId: 'someone-else' };
-    mockUseGetOwnSessions.mockReturnValue({
-      data: { pages: [{ data: [own, ghost], hasMore: false }] },
+    const page = (session: typeof own) => ({
+      data: { pages: [{ data: [session], hasMore: false }] },
       fetchNextPage: vi.fn(),
       hasNextPage: false,
       isFetching: false,
     });
+    mockUseGetOwnSessions.mockReturnValue(page(own));
+    mockUseGetSharedSessions.mockReturnValue(page(ghost));
     const base = vi.mocked(useBulkActions).getMockImplementation()!;
     vi.mocked(useBulkActions).mockImplementation(args => ({
       ...base(args),

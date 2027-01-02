@@ -48,9 +48,9 @@ const NotebookPage = () => {
     const isNotFound = isAxiosError(error) && error.response?.status === 404;
     if (isNotFound) {
       hasRedirectedRef.current = true;
-      // A failed refetch keeps the earlier data: the notebook was open and access has now ended.
+      // A failed refetch keeps the earlier data: the notebook was open and is now deleted or unshared.
       if (data) {
-        toast.error('You no longer have access to this notebook.');
+        toast.error('This notebook is no longer available.');
         updateSessionsQueryData(queryClient, 'delete', data);
         // Removed only after leaving, so the observers on this page do not refetch it.
         void Promise.resolve(navigate({ to: '/new' })).then(() =>

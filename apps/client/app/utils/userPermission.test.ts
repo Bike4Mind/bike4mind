@@ -4,7 +4,6 @@ import type { IUserDocument } from '@bike4mind/common';
 import {
   canShowConversation,
   hiddenBulkActions,
-  userCanDeleteDoc,
   userCanReadDoc,
   userCanShareDoc,
   userCanUpdateDoc,
@@ -62,7 +61,6 @@ describe('userCan*Doc across multiple share rows', () => {
 
   it('unions a permission held only on a later row', () => {
     expect(userCanUpdateDoc(user, multiRow)).toBe(true);
-    expect(userCanDeleteDoc(user, multiRow)).toBe(true);
     expect(userCanShareDoc(user, multiRow)).toBe(true);
   });
 
@@ -76,7 +74,6 @@ describe('userCan*Doc across multiple share rows', () => {
       { userId: 'u1', permissions: [Permission.read] },
     ]);
     expect(userCanUpdateDoc(user, readOnly)).toBe(false);
-    expect(userCanDeleteDoc(user, readOnly)).toBe(false);
     expect(userCanShareDoc(user, readOnly)).toBe(false);
   });
 

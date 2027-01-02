@@ -29,6 +29,9 @@ describe('useSendMessage - every new-notebook send path carries the mentions', (
   });
 
   it('does not attach mentions to the notebook being left', () => {
+    expect(source).toContain(
+      'const createsSession = sendCreatesSession(location.pathname, currentSession, currentSessionId);'
+    );
     expect(source).toContain('if (!createsSession) await attachAgentsToSession(mentionedAgents);');
   });
 });

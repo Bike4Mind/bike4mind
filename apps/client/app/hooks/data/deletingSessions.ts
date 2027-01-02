@@ -1,3 +1,4 @@
+import type { QueryClient } from '@tanstack/react-query';
 import { create } from 'zustand';
 
 // Long enough for a refetch already in flight to come back 404.
@@ -14,3 +15,9 @@ export const unmarkDeleting = (sessionIds: string[]) =>
 
 export const releaseDeletedLater = (sessionIds: string[]) =>
   setTimeout(() => unmarkDeleting(sessionIds), DELETED_ID_HOLD_MS);
+
+/** Call once the user has left: Back then gets the ordinary not-found redirect. */
+export const forgetDeleted = (queryClient: QueryClient, sessionIds: string[]) => {
+  sessionIds.forEach(id => queryClient.removeQueries({ queryKey: ['sessions', id], exact: true }));
+  unmarkDeleting(sessionIds);
+};

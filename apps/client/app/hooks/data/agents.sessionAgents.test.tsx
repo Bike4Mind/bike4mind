@@ -32,6 +32,26 @@ beforeEach(() => {
   h.info.mockReset();
 });
 
+describe('useGetSessionAgents - another reply mounts after a failed read', () => {
+  it.each([
+    [404, 1],
+    [500, 2],
+  ])('after a %i makes %i request(s) in all', async (status, requests) => {
+    h.get.mockRejectedValue({ isAxiosError: true, response: { status } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const first = renderHook(() => useGetSessionAgents('session-1'), { wrapper });
+    await waitFor(() => expect(first.result.current.isError).toBe(true));
+
+    const second = renderHook(() => useGetSessionAgents('session-1'), { wrapper });
+    await waitFor(() => expect(second.result.current.isError).toBe(true));
+
+    expect(h.get).toHaveBeenCalledTimes(requests);
+  });
+});
+
 describe('useGetSessionAgents - an attached agent stops being available', () => {
   it('says so once, and names the default assistant when none is left', async () => {
     h.get.mockResolvedValueOnce(reply([alpha])).mockResolvedValue(reply([], ['a1']));

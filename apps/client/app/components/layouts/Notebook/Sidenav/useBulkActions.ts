@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { MAX_BULK_ITEMS } from '@bike4mind/common';
 import { useSessions } from '@client/app/contexts/SessionsContext';
 import { useDeleteSessions, useDownloadSession } from '@client/app/hooks/data/sessions';
+import { forgetDeleted } from '@client/app/hooks/data/deletingSessions';
 import { api } from '@client/app/contexts/ApiContext';
 import { getErrorMessage, getServerErrorField } from '@client/app/utils/error';
 import type { CombinedSessionDocument } from './types';
@@ -142,17 +143,18 @@ export function useBulkActions({
     );
     if (deletedOpen) {
       if (!result.newLastNotebookId) {
-        navigate({ to: '/new' });
+        await navigate({ to: '/new' });
       } else {
-        navigate({ to: `/notebooks/${result.newLastNotebookId}` });
+        await navigate({ to: `/notebooks/${result.newLastNotebookId}` });
       }
     }
+    forgetDeleted(queryClient, sessionIds);
 
     // Success - clean up state
     setSelectedItems(new Set());
     setShowDeleteConfirm(false);
     setIsEditMode(false);
-  }, [deleteSessions, navigate, currentSessionId, visibleSelectedIds]);
+  }, [deleteSessions, navigate, currentSessionId, visibleSelectedIds, queryClient]);
 
   const handleToggleSelectAll = () => {
     if (selectableSessions.length > 0 && visibleSelectedIds.size === selectableSessions.length) {

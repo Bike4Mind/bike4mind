@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 import { api } from '@client/app/contexts/ApiContext';
 import { IAgent } from '@bike4mind/common';
@@ -56,6 +57,8 @@ export const useGetSessionAgents = (sessionId: string | null) => {
       return agents;
     },
     enabled: !!sessionId && !isOptimistic,
+    // A 404 is a settled "not yours to list"; anything else may be transient.
+    retryOnMount: query => !(isAxiosError(query.state.error) && query.state.error.response?.status === 404),
     staleTime: 5 * 60 * 1000, // 5 minutes - session agents don't change often
     refetchOnWindowFocus: false, // Prevent refetch when switching tabs/windows
     refetchOnReconnect: false, // Prevent refetch on network reconnection

@@ -2,6 +2,7 @@ import React, { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createInstance } from 'i18next';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { ISessionDocument } from '@bike4mind/common';
@@ -72,11 +73,15 @@ vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
   useAdminSettingsCache: () => ({ isFeatureEnabled }),
 }));
 
+import { markDeleting, useDeletingSessions } from '@client/app/hooks/data/deletingSessions';
 import SidenavItem from './SidenavItem';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
+const queryClient = new QueryClient();
 const TestWrapper = ({ children }: { children: ReactNode }) => (
-  <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  <QueryClientProvider client={queryClient}>
+    <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  </QueryClientProvider>
 );
 
 const TITLE = 'A/B & "C" <D> it\'s';
@@ -117,9 +122,13 @@ describe('SidenavItem - delete notebook confirmation', () => {
 });
 
 describe('SidenavItem - leaving a deleted notebook', () => {
-  it('leaves the notebook route even when the context has not adopted it yet', async () => {
+  it('leaves the route the context has not adopted yet, then forgets the notebook', async () => {
     isFeatureEnabled.mockReturnValue(true);
     window.history.pushState({}, '', '/notebooks/session-1');
+    queryClient.setQueryData(['sessions', 'session-1'], { id: 'session-1' });
+    markDeleting(['session-1']);
+    let arrive = () => {};
+    navigate.mockReturnValueOnce(new Promise<void>(resolve => (arrive = resolve)));
     deleteAsync.mockResolvedValue({ deletedNotebookId: 'session-1', newLastNotebookId: 'session-2' });
     const session = { id: 'session-1', name: 'Notes', userId: 'user-1', users: [] } as unknown as ISessionDocument;
     render(
@@ -133,6 +142,12 @@ describe('SidenavItem - leaving a deleted notebook', () => {
     fireEvent.click(await screen.findByTestId('confirm-modal-confirm-btn'));
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/notebooks/session-2' }));
+    expect(queryClient.getQueryData(['sessions', 'session-1'])).toBeDefined();
+    expect(useDeletingSessions.getState().ids.has('session-1')).toBe(true);
+
+    arrive();
+    await waitFor(() => expect(useDeletingSessions.getState().ids.has('session-1')).toBe(false));
+    expect(queryClient.getQueryData(['sessions', 'session-1'])).toBeUndefined();
     window.history.pushState({}, '', '/');
   });
 });

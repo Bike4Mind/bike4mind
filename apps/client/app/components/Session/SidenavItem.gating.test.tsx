@@ -1,6 +1,7 @@
 import React, { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { ISessionDocument } from '@bike4mind/common';
@@ -74,8 +75,11 @@ vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
 import SidenavItem from './SidenavItem';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
+const queryClient = new QueryClient();
 const TestWrapper = ({ children }: { children: ReactNode }) => (
-  <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  <QueryClientProvider client={queryClient}>
+    <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  </QueryClientProvider>
 );
 
 // currentUser.id === session.userId, so canUpdate/canShare resolve as owner.
@@ -275,6 +279,22 @@ describe.each([
     expect(screen.queryByText(/favorite/i)).not.toBeInTheDocument();
     expect(screen.getByTestId('sidenav-item-menuitem-export-trigger')).toBeInTheDocument();
     expect(screen.getByText('Copy as Markdown')).toBeInTheDocument();
+  });
+
+  it('offers delete to the owner only, even when a share grants it', () => {
+    renderAndOpenMenu(location, {
+      ...owned,
+      users: [{ userId: 'user-1', permissions: ['read', 'delete'] }],
+    } as ISessionDocument);
+
+    expect(screen.getByTestId('sidenav-item-menuitem-export-trigger')).toBeInTheDocument();
+    expect(screen.queryByTestId('sidenav-item-menuitem-delete')).not.toBeInTheDocument();
+  });
+
+  it('keeps delete for the owner', () => {
+    renderAndOpenMenu(location);
+
+    expect(screen.getByTestId('sidenav-item-menuitem-delete')).toBeInTheDocument();
   });
 
   it('keeps favorite for a viewer the notebook itself is shared with', () => {

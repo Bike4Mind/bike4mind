@@ -15,6 +15,7 @@ import {
   useToggleFavoriteSession,
   useUpdateSessionTags,
 } from '@client/app/hooks/data/sessions';
+import { forgetDeleted } from '@client/app/hooks/data/deletingSessions';
 import type { Theme } from '@mui/joy/styles';
 import { conversationRowSx } from '@client/app/components/layouts/Notebook/Sidenav/kit';
 import { menuItemListSx, menuSurfaceSx } from '@client/app/components/layouts/Notebook/Sidenav/menuSurfaceSx';
@@ -70,7 +71,8 @@ import { FC, ReactNode, memo, useRef, useState, useCallback, useMemo, useEffect 
 import SessionMetadataModal from '@client/app/components/common/SessionMetadataModal';
 import ShareDocumentModal from '@client/app/components/common/ShareModal';
 import SessionRenameInput from '@client/app/components/Session/RenameInput';
-import { userCanCloneDoc, userCanDeleteDoc, userCanShareDoc, userCanUpdateDoc } from '@client/app/utils/userPermission';
+import { userCanCloneDoc, userCanShareDoc, userCanUpdateDoc } from '@client/app/utils/userPermission';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useSessions } from '@client/app/contexts/SessionsContext';
 import ConfirmActionModal from '@client/app/components/ConfirmActionModal';
@@ -208,6 +210,7 @@ const SessionSidenavItem: FC<{
   const [isTextTruncated, setIsTextTruncated] = useState(false);
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [openDeleteModal, setOpenDeleteModal] = useState(false);
   const isFavorite = useMemo(
     () => favoriteSessions.some(favSession => favSession.id === session.id),
@@ -259,7 +262,8 @@ const SessionSidenavItem: FC<{
   // The server refuses share, file export, clone, move and project for a temporary chat; Copy as
   // Markdown stays, since it only copies what is already on screen.
   const isTemporary = isTemporarySession(session);
-  const canDelete = useMemo(() => userCanDeleteDoc(currentUser, session), [currentUser, session]);
+  // The server lets only the owner delete, whatever the share grants.
+  const canDelete = !!currentUser && session.userId === currentUser.id;
 
   const isProcessing =
     downloadSession.isPending ||
@@ -396,16 +400,17 @@ const SessionSidenavItem: FC<{
   const handleDeleteSessionConfirm = useCallback(async () => {
     const { newLastNotebookId, deletedNotebookId } = await deleteSession.mutateAsync(session.id);
     if (!newLastNotebookId) {
-      navigate({ to: '/new' });
+      await navigate({ to: '/new' });
     } else if (
       deletedNotebookId === currentSessionId ||
       // The route can be ahead of currentSessionId while a notebook is still opening.
       window.location.pathname.endsWith(`/notebooks/${deletedNotebookId}`)
     ) {
-      navigate({ to: `/notebooks/${newLastNotebookId}` });
+      await navigate({ to: `/notebooks/${newLastNotebookId}` });
     }
+    forgetDeleted(queryClient, [deletedNotebookId]);
     setOpenDeleteModal(false);
-  }, [deleteSession, session.id, navigate, currentSessionId]);
+  }, [deleteSession, session.id, navigate, currentSessionId, queryClient]);
 
   const handleDeleteSessionCancel = useCallback(() => {
     setOpenDeleteModal(false);
